@@ -1,0 +1,25 @@
+{
+  "name": "medistock",
+  "private": true,
+  "description": "MediStock — Multi-tenant Pharmacy Management SaaS",
+  "packageManager": "pnpm@9.15.0",
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=9.0.0"
+  },
+  "scripts": {
+    "infra:up": "docker compose --env-file .env -f infra/docker-compose.yml up -d",
+    "infra:down": "docker compose --env-file .env -f infra/docker-compose.yml down",
+    "infra:logs": "docker compose --env-file .env -f infra/docker-compose.yml logs -f",
+    "dev:web": "pnpm --filter ./apps/web dev",
+    "build:packages": "turbo run build --filter='./packages/*'",
+    "typecheck": "turbo run typecheck",
+    "build": "turbo run build",
+    "test": "turbo run test"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "turbo": "^2.11.12",
+    "typescript": "^6.0.3"
+  }
+}
