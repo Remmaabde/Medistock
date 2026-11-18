@@ -1,0 +1,88 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Organization {
+  id                String   @id @db.Uuid
+  name              String
+  legalName         String?  @map("legal_name")
+  tinNumber         String?  @map("tin_number")
+  efdaLicenseNumber String?  @map("efda_license_number")
+  phone             String?
+  email             String?
+  country           String   @default("ET")
+  defaultCurrency   String   @default("ETB") @map("default_currency")
+  timezone          String   @default("Africa/Addis_Ababa")
+  defaultLocale     String   @default("en") @map("default_locale")
+  calendarMode      String   @default("DUAL") @map("calendar_mode")
+  receiptFooterEn   String?  @map("receipt_footer_en")
+  receiptFooterAm   String?  @map("receipt_footer_am")
+  isActive          Boolean  @default(true) @map("is_active")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  branches   Branch[]
+  taxConfigs TenantTaxConfig[]
+
+  @@map("organizations")
+}
+
+model Branch {
+  id                String   @id @default(uuid()) @db.Uuid
+  tenantId          String   @map("tenant_id") @db.Uuid
+  code              String
+  name              String
+  city              String?
+  subCity           String?  @map("sub_city")
+  woreda            String?
+  phone             String?
+  efdaBranchLicense String?  @map("efda_branch_license")
+  isMainBranch      Boolean  @default(false) @map("is_main_branch")
+  isActive          Boolean  @default(true) @map("is_active")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, code])
+  @@index([tenantId])
+  @@map("branches")
+}
+
+model TenantTaxConfig {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  code        String
+  name        String
+  ratePercent Decimal  @map("rate_percent") @db.Decimal(5, 2)
+  isDefault   Boolean  @default(false) @map("is_default")
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, code])
+  @@index([tenantId])
+  @@map("tenant_tax_configs")
+}
+
+model OutboxEvent {
+  id            String    @id @default(uuid()) @db.Uuid
+  eventType     String    @map("event_type")
+  eventVersion  String    @default("1.0") @map("event_version")
+  tenantId      String    @map("tenant_id") @db.Uuid
+  correlationId String    @map("correlation_id")
+  payload       Json
+  occurredAt    DateTime  @default(now()) @map("occurred_at")
+  publishedAt   DateTime? @map("published_at")
+
+  @@index([publishedAt, occurredAt])
+  @@map("outbox_events")
+}
