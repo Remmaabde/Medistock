@@ -1,0 +1,69 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model MedicineCategory {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String?  @map("tenant_id") @db.Uuid
+  code        String
+  name        String
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  medicines Medicine[]
+
+  @@index([tenantId])
+  @@map("medicine_categories")
+}
+
+model Medicine {
+  id                  String   @id @default(uuid()) @db.Uuid
+  tenantId            String?  @map("tenant_id") @db.Uuid
+  categoryId          String?  @map("category_id") @db.Uuid
+  sku                 String?
+  genericName         String   @map("generic_name")
+  brandName           String?  @map("brand_name")
+  strength            String
+  dosageForm          String   @map("dosage_form")
+  manufacturer        String?
+  barcode             String?
+  prescriptionClass   String   @default("OTC") @map("prescription_class")
+  storageCondition    String   @default("ROOM_TEMP_15_25") @map("storage_condition")
+  efdaRegistrationRef String?  @map("efda_registration_ref")
+  baseUnit            String   @default("Tablet") @map("base_unit")
+  packUnit            String?  @map("pack_unit")
+  unitsPerPack        Int      @default(1) @map("units_per_pack")
+  sellingPriceEtb     Decimal  @default(0) @map("selling_price_etb") @db.Decimal(12, 2)
+  taxCode             String   @default("EXEMPT_0") @map("tax_code")
+  reorderLevel        Int      @default(10) @map("reorder_level")
+  isActive            Boolean  @default(true) @map("is_active")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  category MedicineCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId])
+  @@index([barcode])
+  @@index([genericName])
+  @@map("medicines")
+}
+
+model OutboxEvent {
+  id            String    @id @default(uuid()) @db.Uuid
+  eventType     String    @map("event_type")
+  eventVersion  String    @default("1.0") @map("event_version")
+  tenantId      String    @map("tenant_id") @db.Uuid
+  correlationId String    @map("correlation_id")
+  payload       Json
+  occurredAt    DateTime  @default(now()) @map("occurred_at")
+  publishedAt   DateTime? @map("published_at")
+
+  @@index([publishedAt, occurredAt])
+  @@map("outbox_events")
+}

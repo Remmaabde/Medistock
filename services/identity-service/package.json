@@ -25,7 +25,8 @@
     "class-validator": "^0.14.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
-    "swagger-ui-express": "^5.0.1"
+    "swagger-ui-express": "^5.0.1",
+    "@medistock/messaging": "workspace:*"
   },
   "devDependencies": {
     "@nestjs/cli": "^11.0.4",

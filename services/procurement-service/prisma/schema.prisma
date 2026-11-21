@@ -1,0 +1,128 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Supplier {
+  id                String   @id @default(uuid()) @db.Uuid
+  tenantId          String   @map("tenant_id") @db.Uuid
+  code              String
+  name              String
+  tinNumber         String?  @map("tin_number")
+  efdaLicenseNumber String?  @map("efda_license_number")
+  contactPerson     String?  @map("contact_person")
+  phone             String?
+  email             String?
+  city              String?
+  paymentTerms      String   @default("NET_30") @map("payment_terms")
+  isActive          Boolean  @default(true) @map("is_active")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  purchaseOrders PurchaseOrder[]
+  goodsReceipts  GoodsReceipt[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId])
+  @@map("suppliers")
+}
+
+model PurchaseOrder {
+  id                   String    @id @default(uuid()) @db.Uuid
+  tenantId             String    @map("tenant_id") @db.Uuid
+  branchId             String    @map("branch_id") @db.Uuid
+  supplierId           String    @map("supplier_id") @db.Uuid
+  poNumber             String    @map("po_number")
+  status               String    @default("DRAFT")
+  expectedDeliveryDate DateTime? @map("expected_delivery_date") @db.Date
+  totalEstimatedEtb    Decimal   @default(0) @map("total_estimated_etb") @db.Decimal(14, 2)
+  notes                String?
+  createdBy            String    @map("created_by") @db.Uuid
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  supplier      Supplier            @relation(fields: [supplierId], references: [id])
+  items         PurchaseOrderItem[]
+  goodsReceipts GoodsReceipt[]
+
+  @@unique([tenantId, poNumber])
+  @@index([tenantId, branchId])
+  @@map("purchase_orders")
+}
+
+model PurchaseOrderItem {
+  id               String  @id @default(uuid()) @db.Uuid
+  tenantId         String  @map("tenant_id") @db.Uuid
+  purchaseOrderId  String  @map("purchase_order_id") @db.Uuid
+  medicineId       String  @map("medicine_id") @db.Uuid
+  quantityOrdered  Int     @map("quantity_ordered")
+  quantityReceived Int     @default(0) @map("quantity_received")
+  unitCostEtb      Decimal @map("unit_cost_etb") @db.Decimal(12, 2)
+
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+
+  @@index([purchaseOrderId])
+  @@map("purchase_order_items")
+}
+
+model GoodsReceipt {
+  id                    String   @id @default(uuid()) @db.Uuid
+  tenantId              String   @map("tenant_id") @db.Uuid
+  branchId              String   @map("branch_id") @db.Uuid
+  supplierId            String   @map("supplier_id") @db.Uuid
+  purchaseOrderId       String?  @map("purchase_order_id") @db.Uuid
+  grnNumber             String   @map("grn_number")
+  idempotencyKey        String   @map("idempotency_key")
+  supplierInvoiceNumber String?  @map("supplier_invoice_number")
+  totalCostEtb          Decimal  @default(0) @map("total_cost_etb") @db.Decimal(14, 2)
+  notes                 String?
+  receivedBy            String   @map("received_by") @db.Uuid
+  receivedAt            DateTime @default(now()) @map("received_at")
+
+  supplier      Supplier           @relation(fields: [supplierId], references: [id])
+  purchaseOrder PurchaseOrder?     @relation(fields: [purchaseOrderId], references: [id])
+  items         GoodsReceiptItem[]
+
+  @@unique([tenantId, grnNumber])
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, branchId])
+  @@map("goods_receipts")
+}
+
+model GoodsReceiptItem {
+  id                String    @id @default(uuid()) @db.Uuid
+  tenantId          String    @map("tenant_id") @db.Uuid
+  goodsReceiptId    String    @map("goods_receipt_id") @db.Uuid
+  medicineId        String    @map("medicine_id") @db.Uuid
+  batchNumber       String    @map("batch_number")
+  manufacturingDate DateTime? @map("manufacturing_date") @db.Date
+  expiryDate        DateTime  @map("expiry_date") @db.Date
+  quantityReceived  Int       @map("quantity_received")
+  unitCostEtb       Decimal   @map("unit_cost_etb") @db.Decimal(12, 2)
+  inventoryBatchId  String?   @map("inventory_batch_id") @db.Uuid
+
+  goodsReceipt GoodsReceipt @relation(fields: [goodsReceiptId], references: [id], onDelete: Cascade)
+
+  @@index([goodsReceiptId])
+  @@map("goods_receipt_items")
+}
+
+model OutboxEvent {
+  id            String    @id @default(uuid()) @db.Uuid
+  eventType     String    @map("event_type")
+  eventVersion  String    @default("1.0") @map("event_version")
+  tenantId      String    @map("tenant_id") @db.Uuid
+  branchId      String?   @map("branch_id") @db.Uuid
+  correlationId String    @map("correlation_id")
+  payload       Json
+  occurredAt    DateTime  @default(now()) @map("occurred_at")
+  publishedAt   DateTime? @map("published_at")
+
+  @@index([publishedAt, occurredAt])
+  @@map("outbox_events")
+}

@@ -1,5 +1,16 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEmail, IsOptional, IsString, IsUUID, MinLength } from 'class-validator';
+import {
+  IsArray,
+  IsBoolean,
+  IsEmail,
+  IsIn,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Length,
+  MinLength,
+} from 'class-validator';
+import { SYSTEM_ROLES } from '@medistock/contracts';
 
 export class RegisterOwnerDto {
   @ApiProperty({ example: 'abebe@selampharmacy.et' })
@@ -21,10 +32,37 @@ export class RegisterOwnerDto {
   @MinLength(8)
   password!: string;
 
+  @ApiPropertyOptional({ enum: ['EMAIL', 'PHONE'], default: 'EMAIL' })
+  @IsOptional()
+  @IsIn(['EMAIL', 'PHONE'])
+  otpChannel?: 'EMAIL' | 'PHONE';
+
   @ApiPropertyOptional({ description: 'Optional existing tenant UUID from Tenant Service' })
   @IsOptional()
   @IsUUID()
   tenantId?: string;
+}
+
+export class VerifyOtpDto {
+  @ApiProperty({ example: 'abebe@selampharmacy.et' })
+  @IsEmail()
+  email!: string;
+
+  @ApiProperty({ example: '482910' })
+  @IsString()
+  @Length(6, 6)
+  code!: string;
+}
+
+export class ResendOtpDto {
+  @ApiProperty({ example: 'abebe@selampharmacy.et' })
+  @IsEmail()
+  email!: string;
+
+  @ApiPropertyOptional({ enum: ['EMAIL', 'PHONE'] })
+  @IsOptional()
+  @IsIn(['EMAIL', 'PHONE'])
+  channel?: 'EMAIL' | 'PHONE';
 }
 
 export class LoginDto {
@@ -58,4 +96,64 @@ export class SwitchContextDto {
   @IsOptional()
   @IsUUID()
   branchId?: string;
+}
+
+export class CreateEmployeeDto {
+  @ApiProperty({ example: 'tigist@selampharmacy.et' })
+  @IsEmail()
+  email!: string;
+
+  @ApiProperty({ example: 'Tigist Haile' })
+  @IsString()
+  @MinLength(2)
+  fullName!: string;
+
+  @ApiPropertyOptional({ example: '+251911556677' })
+  @IsOptional()
+  @IsString()
+  phone?: string;
+
+  @ApiPropertyOptional({ minLength: 8, example: 'TempPass123!' })
+  @IsOptional()
+  @IsString()
+  @MinLength(8)
+  temporaryPassword?: string;
+
+  @ApiProperty({ enum: SYSTEM_ROLES, example: 'PHARMACIST' })
+  @IsIn(SYSTEM_ROLES)
+  role!: string;
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  hasAllBranchAccess?: boolean;
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsUUID('4', { each: true })
+  allowedBranchIds?: string[];
+}
+
+export class UpdateEmployeeDto {
+  @ApiPropertyOptional({ enum: SYSTEM_ROLES })
+  @IsOptional()
+  @IsIn(SYSTEM_ROLES)
+  role?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  hasAllBranchAccess?: boolean;
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsUUID('4', { each: true })
+  allowedBranchIds?: string[];
+
+  @ApiPropertyOptional({ enum: ['ACTIVE', 'SUSPENDED'] })
+  @IsOptional()
+  @IsIn(['ACTIVE', 'SUSPENDED'])
+  status?: 'ACTIVE' | 'SUSPENDED';
 }

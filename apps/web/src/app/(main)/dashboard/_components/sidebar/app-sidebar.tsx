@@ -1,10 +1,8 @@
 "use client";
 
 import Link from "next/link";
-
+import { Pill } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
-
-import { AppLogo } from "@/components/app-logo";
 import {
   Sidebar,
   SidebarContent,
@@ -15,13 +13,11 @@ import {
   SidebarMenuItem,
 } from "@/components/ui/sidebar";
 import { APP_CONFIG } from "@/config/app-config";
-import { rootUser } from "@/data/users";
 import { sidebarItems } from "@/navigation/sidebar/sidebar-items";
 import { usePreferencesStore } from "@/stores/preferences/preferences-provider";
-
+import { useSessionStore } from "@/stores/session-store";
 import { NavMain } from "./nav-main";
 import { NavUser } from "./nav-user";
-import { SupportCard } from "./support-card";
 
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const { sidebarVariant, sidebarCollapsible, isSynced } = usePreferencesStore(
@@ -31,9 +27,17 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       isSynced: s.isSynced,
     })),
   );
+  const { user, context } = useSessionStore();
 
   const variant = isSynced ? sidebarVariant : props.variant;
   const collapsible = isSynced ? sidebarCollapsible : props.collapsible;
+
+  const activeUser = {
+    name: user?.fullName ?? "Sign in required",
+    email: user?.email ?? "medistock.et",
+    avatar: "",
+    role: context?.role ?? "GUEST",
+  };
 
   return (
     <Sidebar {...props} variant={variant} collapsible={collapsible}>
@@ -41,9 +45,11 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton asChild>
-              <Link prefetch={false} href="/dashboard/default">
-                <AppLogo viewBox="72 96 356 308" />
-                <span className="text-base font-semibold">{APP_CONFIG.name}</span>
+              <Link prefetch={false} href="/dashboard/pharmacy">
+                <div className="flex h-6 w-6 items-center justify-center rounded-md bg-emerald-600 text-white">
+                  <Pill className="h-3.5 w-3.5" />
+                </div>
+                <span className="text-base font-semibold tracking-tight">{APP_CONFIG.name}</span>
               </Link>
             </SidebarMenuButton>
           </SidebarMenuItem>
@@ -53,8 +59,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         <NavMain items={sidebarItems} />
       </SidebarContent>
       <SidebarFooter>
-        <SupportCard />
-        <NavUser user={rootUser} />
+        <NavUser user={activeUser} />
       </SidebarFooter>
     </Sidebar>
   );

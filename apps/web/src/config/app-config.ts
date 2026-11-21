@@ -1,16 +1,14 @@
 import packageJson from "../../package.json";
 
-const currentYear = new Date().getFullYear();
-
 export const APP_CONFIG = {
-  name: "Studio Admin",
-  url: "https://studio-admin.arhamkhnz.com",
-  repository: "https://github.com/arhamkhnz/next-shadcn-admin-dashboard",
+  name: "MediStock",
   version: packageJson.version,
-  copyright: `© ${currentYear}, Studio Admin.`,
+  repository: "https://github.com/medistock/medistock",
+  url: process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000",
+  copyright: `© ${new Date().getFullYear()} MediStock Pharmacy Systems.`,
   meta: {
-    title: "Studio Admin: Open Source shadcn/ui Admin Dashboard",
+    title: "MediStock — Multi-Tenant Pharmacy Management SaaS",
     description:
-      "Free, MIT-licensed shadcn/ui admin dashboard with 25+ screens and editions for Radix UI, Base UI, React Aria, and TanStack Start.",
+      "Multi-tenant Ethiopian pharmacy management platform with FEFO batch inventory, POS, procurement, and EFDA audit trails.",
   },
 };

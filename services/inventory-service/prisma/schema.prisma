@@ -1,0 +1,110 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Batch {
+  id                String    @id @default(uuid()) @db.Uuid
+  tenantId          String    @map("tenant_id") @db.Uuid
+  branchId          String    @map("branch_id") @db.Uuid
+  medicineId        String    @map("medicine_id") @db.Uuid
+  supplierId        String?   @map("supplier_id") @db.Uuid
+  batchNumber       String    @map("batch_number")
+  manufacturingDate DateTime? @map("manufacturing_date") @db.Date
+  expiryDate        DateTime  @map("expiry_date") @db.Date
+  receivedAt        DateTime  @default(now()) @map("received_at")
+  purchasePriceEtb  Decimal   @default(0) @map("purchase_price_etb") @db.Decimal(12, 2)
+  quantityReceived  Int       @map("quantity_received")
+  quantityAvailable Int       @map("quantity_available")
+  quantityReserved  Int       @default(0) @map("quantity_reserved")
+  quantityDamaged   Int       @default(0) @map("quantity_damaged")
+  status            String    @default("ACTIVE")
+  quarantineReason  String?   @map("quarantine_reason")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  movements    StockMovement[]
+  reservations StockReservation[]
+
+  @@index([tenantId, branchId, medicineId, status, expiryDate])
+  @@index([tenantId, batchNumber])
+  @@map("batches")
+}
+
+model StockReservation {
+  id             String   @id @default(uuid()) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  branchId       String   @map("branch_id") @db.Uuid
+  batchId        String   @map("batch_id") @db.Uuid
+  medicineId     String   @map("medicine_id") @db.Uuid
+  reservationRef String   @map("reservation_ref")
+  quantity       Int
+  status         String   @default("RESERVED")
+  expiresAt      DateTime @map("expires_at")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  batch Batch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, reservationRef, batchId])
+  @@index([tenantId, reservationRef])
+  @@map("stock_reservations")
+}
+
+model StockMovement {
+  id            String   @id @default(uuid()) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  branchId      String   @map("branch_id") @db.Uuid
+  batchId       String   @map("batch_id") @db.Uuid
+  medicineId    String   @map("medicine_id") @db.Uuid
+  movementType  String   @map("movement_type")
+  quantityDelta Int      @map("quantity_delta")
+  balanceAfter  Int      @map("balance_after")
+  referenceType String?  @map("reference_type")
+  referenceId   String?  @map("reference_id")
+  reason        String?
+  actorId       String?  @map("actor_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  batch Batch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, branchId, createdAt])
+  @@index([batchId, createdAt])
+  @@map("stock_movements")
+}
+
+model MedicineRecall {
+  id                  String   @id @default(uuid()) @db.Uuid
+  tenantId            String   @map("tenant_id") @db.Uuid
+  medicineId          String?  @map("medicine_id") @db.Uuid
+  batchNumber         String   @map("batch_number")
+  efdaReference       String?  @map("efda_reference")
+  recallReason        String   @map("recall_reason")
+  affectedBatchCount  Int      @default(0) @map("affected_batch_count")
+  totalQuarantinedQty Int      @default(0) @map("total_quarantined_qty")
+  createdBy           String   @map("created_by") @db.Uuid
+  createdAt           DateTime @default(now()) @map("created_at")
+
+  @@index([tenantId, createdAt])
+  @@map("medicine_recalls")
+}
+
+model OutboxEvent {
+  id            String    @id @default(uuid()) @db.Uuid
+  eventType     String    @map("event_type")
+  eventVersion  String    @default("1.0") @map("event_version")
+  tenantId      String    @map("tenant_id") @db.Uuid
+  branchId      String?   @map("branch_id") @db.Uuid
+  correlationId String    @map("correlation_id")
+  payload       Json
+  occurredAt    DateTime  @default(now()) @map("occurred_at")
+  publishedAt   DateTime? @map("published_at")
+
+  @@index([publishedAt, occurredAt])
+  @@map("outbox_events")
+}

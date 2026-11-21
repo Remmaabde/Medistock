@@ -1,20 +1,17 @@
-export const users = [
-  {
-    id: "1",
-    name: "Arham Khan",
-    username: "Aarhamkhnz",
-    email: "hello@arhamkhnz.com",
-    avatar: "https://avatars.githubusercontent.com/u/43849669",
-    role: "administrator",
-  },
-  {
-    id: "2",
-    name: "Ammar Khan",
-    username: "ammarkhnz",
-    email: "hello@ammarkhnz.com",
-    avatar: "",
-    role: "admin",
-  },
-];
+export interface AppUserSummary {
+  id: string;
+  name: string;
+  email: string;
+  avatar: string;
+  role: string;
+}
 
-export const rootUser = users[0];
+export const users: AppUserSummary[] = [];
+
+export const rootUser: AppUserSummary = {
+  id: "guest",
+  name: "MediStock Operator",
+  email: "Not signed in",
+  avatar: "",
+  role: "guest",
+};

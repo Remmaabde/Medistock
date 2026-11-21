@@ -1,13 +1,18 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
+  HttpStatus,
   Injectable,
+  NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { PERMISSIONS, SystemRole } from '@medistock/contracts';
+import { createServiceLogger } from '@medistock/observability';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   generateRefreshTokenSecret,
@@ -15,7 +20,16 @@ import {
   hashPassword,
   verifyPassword,
 } from './password.util';
-import { LoginDto, RefreshTokenDto, RegisterOwnerDto, SwitchContextDto } from './dto/auth.dto';
+import {
+  CreateEmployeeDto,
+  LoginDto,
+  RefreshTokenDto,
+  RegisterOwnerDto,
+  ResendOtpDto,
+  SwitchContextDto,
+  UpdateEmployeeDto,
+  VerifyOtpDto,
+} from './dto/auth.dto';
 import { AuthenticatedJwtPayload } from './auth.guard';
 
 const ROLE_PERMISSIONS_MAP: Record<SystemRole, string[]> = {
@@ -75,8 +89,19 @@ function permissionsForRole(role: string): string[] {
   return ROLE_PERMISSIONS_MAP[role as SystemRole] ?? [];
 }
 
+function maskDestination(channel: 'EMAIL' | 'PHONE', value: string): string {
+  if (channel === 'EMAIL') {
+    const [local, domain] = value.split('@');
+    if (!local || !domain) return value;
+    return `${local.slice(0, 2)}***@${domain}`;
+  }
+  return `${value.slice(0, 6)}****${value.slice(-2)}`;
+}
+
 @Injectable()
 export class AuthService {
+  private readonly logger = createServiceLogger('identity-service');
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
@@ -93,17 +118,41 @@ export class AuthService {
       throw new ConflictException('An account with this email already exists');
     }
 
+    const channel = dto.otpChannel ?? 'EMAIL';
+    const phone = dto.phone?.trim() || null;
+    if (channel === 'PHONE' && !phone) {
+      throw new BadRequestException('Phone number is required when OTP channel is PHONE');
+    }
+
+    if (phone) {
+      const existingPhone = await this.prisma.user.findUnique({ where: { phone } });
+      if (existingPhone) {
+        throw new ConflictException('An account with this phone number already exists');
+      }
+    }
+
+    if (phone) { const dup = await this.prisma.user.findUnique({ where: { phone } }); if (dup) throw new ConflictException("An account with this phone number already exists"); }
+
     const passwordHash = await hashPassword(dto.password);
     const tenantId = dto.tenantId ?? randomUUID();
 
-    const user = await this.prisma.user.create({
-      data: {
-        email,
-        phone: dto.phone?.trim() || null,
-        fullName: dto.fullName.trim(),
-        passwordHash,
-      },
-    });
+    let user;
+    try {
+      user = await this.prisma.user.create({
+        data: {
+          email,
+          phone,
+          fullName: dto.fullName.trim(),
+          passwordHash,
+          isVerified: false,
+        },
+      });
+    } catch (err: any) {
+      if (err?.code === 'P2002') {
+        throw new ConflictException('An account with this email or phone number already exists');
+      }
+      throw err;
+    }
 
     await this.prisma.withRlsContext({ tenantId, userId: user.id }, async (tx) => {
       await tx.tenantMembership.create({
@@ -142,10 +191,19 @@ export class AuthService {
       });
     });
 
-    return this.issueSessionTokens({
+    const verification = await this.createAndDispatchOtp({
+      userId: user.id,
+      tenantId,
+      channel,
+      destination: channel === 'PHONE' ? phone! : email,
+      correlationId: meta.correlationId,
+    });
+
+    const session = await this.issueSessionTokens({
       userId: user.id,
       email: user.email,
       fullName: user.fullName,
+      isVerified: user.isVerified,
       tenantId,
       role: 'ORG_OWNER',
       hasAllBranchAccess: true,
@@ -153,6 +211,202 @@ export class AuthService {
       activeBranchId: null,
       meta,
     });
+
+    return {
+      ...session,
+      verification,
+    };
+  }
+
+  async verifyOtp(dto: VerifyOtpDto, meta: { ipAddress?: string; userAgent?: string }) {
+    const email = dto.email.trim().toLowerCase();
+    const user = await this.prisma.user.findUnique({ where: { email } });
+    if (!user) {
+      throw new NotFoundException('Account not found');
+    }
+
+    const challenge = await this.prisma.otpChallenge.findFirst({
+      where: {
+        userId: user.id,
+        consumedAt: null,
+        expiresAt: { gt: new Date() },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (!challenge) {
+      throw new BadRequestException('OTP expired or not found. Please request a new code.');
+    }
+
+    if (challenge.attempts >= challenge.maxAttempts) {
+      throw new HttpException(
+        'Too many invalid OTP attempts. Request a new code.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
+    const incomingHash = Buffer.from(hashOpaqueToken(dto.code.trim()), 'hex');
+    const storedHash = Buffer.from(challenge.codeHash, 'hex');
+    const matches =
+      incomingHash.length === storedHash.length && timingSafeEqual(incomingHash, storedHash);
+
+    if (!matches) {
+      await this.prisma.otpChallenge.update({
+        where: { id: challenge.id },
+        data: { attempts: { increment: 1 } },
+      });
+      throw new BadRequestException('Invalid verification code');
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.otpChallenge.update({
+        where: { id: challenge.id },
+        data: { consumedAt: new Date() },
+      });
+      await tx.user.update({
+        where: { id: user.id },
+        data: { isVerified: true, verifiedAt: new Date() },
+      });
+    });
+
+    const membership = await this.prisma.withRlsContext({ userId: user.id }, async (tx) =>
+      tx.tenantMembership.findFirst({ where: { userId: user.id, status: 'ACTIVE' } }),
+    );
+
+    if (membership) {
+      await this.prisma.withRlsContext(
+        { tenantId: membership.tenantId, userId: user.id },
+        async (tx) => {
+          await tx.authAuditLog.create({
+            data: {
+              tenantId: membership.tenantId,
+              userId: user.id,
+              action: 'OTP_VERIFIED',
+              ipAddress: meta.ipAddress ?? null,
+              userAgent: meta.userAgent ?? null,
+              metadata: { channel: challenge.channel },
+            },
+          });
+        },
+      );
+    }
+
+    return {
+      verified: true,
+      verifiedAt: new Date().toISOString(),
+      channel: challenge.channel,
+    };
+  }
+
+  async resendOtp(dto: ResendOtpDto, correlationId: string) {
+    const email = dto.email.trim().toLowerCase();
+    const user = await this.prisma.user.findUnique({ where: { email } });
+    if (!user) {
+      throw new NotFoundException('Account not found');
+    }
+
+    const recent = await this.prisma.otpChallenge.findFirst({
+      where: { userId: user.id },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (recent && Date.now() - recent.createdAt.getTime() < 60_000) {
+      throw new HttpException(
+        'Please wait 60 seconds before requesting another OTP code.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
+    const channel = dto.channel ?? (recent?.channel as 'EMAIL' | 'PHONE') ?? 'EMAIL';
+    if (channel === 'PHONE' && !user.phone) {
+      throw new BadRequestException('No phone number registered on this account');
+    }
+
+    const membership = await this.prisma.withRlsContext({ userId: user.id }, async (tx) =>
+      tx.tenantMembership.findFirst({ where: { userId: user.id, status: 'ACTIVE' } }),
+    );
+
+    return this.createAndDispatchOtp({
+      userId: user.id,
+      tenantId: membership?.tenantId ?? randomUUID(),
+      channel,
+      destination: channel === 'PHONE' ? user.phone! : user.email,
+      correlationId,
+    });
+  }
+
+  private async createAndDispatchOtp(params: {
+    userId: string;
+    tenantId: string;
+    channel: 'EMAIL' | 'PHONE';
+    destination: string;
+    correlationId: string;
+  }) {
+    const code = randomInt(100000, 1000000).toString();
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.otpChallenge.create({
+        data: {
+          userId: params.userId,
+          channel: params.channel,
+          destination: params.destination,
+          purpose: 'REGISTRATION',
+          codeHash: hashOpaqueToken(code),
+          expiresAt,
+        },
+      });
+
+      await tx.outboxEvent.create({
+        data: {
+          eventType: 'identity.otp.requested',
+          eventVersion: '1.0',
+          tenantId: params.tenantId,
+          correlationId: params.correlationId,
+          payload: {
+            userId: params.userId,
+            channel: params.channel,
+            destination: maskDestination(params.channel, params.destination),
+            expiresAt: expiresAt.toISOString(),
+          },
+        },
+      });
+    });
+
+    const notifUrl = this.config.get<string>('NOTIFICATION_SERVICE_URL', 'http://localhost:3007');
+    const internalKey = this.config.get<string>('INTERNAL_SERVICE_KEY', '');
+    if (internalKey) {
+      fetch(`${notifUrl}/api/v1/notifications/internal/send-otp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-internal-key': internalKey,
+        },
+        signal: AbortSignal.timeout(3000),
+        body: JSON.stringify({
+          tenantId: params.tenantId,
+          channel: params.channel,
+          destination: params.destination,
+          code,
+        }),
+      }).catch(() => undefined);
+    }
+
+    const isDev = this.config.get('NODE_ENV', 'development') !== 'production';
+    if (isDev) {
+      this.logger.info(
+        `[DEV OTP] ${params.channel} -> ${params.destination} | Code: ${code}`,
+        { tenantId: params.tenantId, correlationId: params.correlationId },
+      );
+    }
+
+    return {
+      required: true,
+      channel: params.channel,
+      destination: maskDestination(params.channel, params.destination),
+      expiresAt: expiresAt.toISOString(),
+      ...(isDev ? { devOtpPreview: code } : {}),
+    };
   }
 
   async login(
@@ -210,6 +464,7 @@ export class AuthService {
       userId: user.id,
       email: user.email,
       fullName: user.fullName,
+      isVerified: user.isVerified,
       tenantId: selected.tenantId,
       role: selected.role,
       hasAllBranchAccess: selected.hasAllBranchAccess,
@@ -243,7 +498,6 @@ export class AuthService {
       throw new UnauthorizedException('Invalid refresh token');
     }
 
-    // Reuse detection: if revoked token is replayed, revoke all tokens for safety
     if (existing.revokedAt) {
       await this.prisma.withRlsContext(
         { tenantId: existing.tenantId, userId: existing.userId },
@@ -373,6 +627,7 @@ export class AuthService {
       userId: user.id,
       email: user.email,
       fullName: user.fullName,
+      isVerified: user.isVerified,
       tenantId: membership.tenantId,
       role: membership.role,
       hasAllBranchAccess: membership.hasAllBranchAccess,
@@ -399,6 +654,179 @@ export class AuthService {
     return { loggedOut: true };
   }
 
+  async listEmployees(tenantId: string) {
+    return this.prisma.withRlsContext({ tenantId }, async (tx) => {
+      return tx.tenantMembership.findMany({
+        where: { tenantId },
+        include: {
+          user: {
+            select: {
+              id: true,
+              email: true,
+              fullName: true,
+              phone: true,
+              isActive: true,
+              isVerified: true,
+            },
+          },
+        },
+        orderBy: { createdAt: 'asc' },
+      });
+    });
+  }
+
+  async createEmployee(
+    actor: AuthenticatedJwtPayload,
+    dto: CreateEmployeeDto,
+    meta: { ipAddress?: string; userAgent?: string; correlationId: string },
+  ) {
+    if (dto.role === 'ORG_OWNER' && actor.role !== 'ORG_OWNER') {
+      throw new ForbiddenException('Only an Organization Owner can assign ORG_OWNER role');
+    }
+
+    const email = dto.email.trim().toLowerCase();
+    let user = await this.prisma.user.findUnique({ where: { email } });
+
+    if (!user) {
+      if (!dto.temporaryPassword) {
+        throw new BadRequestException(
+          'temporaryPassword is required when creating a new user account',
+        );
+      }
+      const passwordHash = await hashPassword(dto.temporaryPassword);
+      user = await this.prisma.user.create({
+        data: {
+          email,
+          phone: dto.phone?.trim() || null,
+          fullName: dto.fullName.trim(),
+          passwordHash,
+          isVerified: true,
+        },
+      });
+    }
+
+    return this.prisma.withRlsContext({ tenantId: actor.tenantId }, async (tx) => {
+      const existingMembership = await tx.tenantMembership.findUnique({
+        where: {
+          tenantId_userId: { tenantId: actor.tenantId, userId: user.id },
+        },
+      });
+      if (existingMembership) {
+        throw new ConflictException('User is already a member of this pharmacy organization');
+      }
+
+      const membership = await tx.tenantMembership.create({
+        data: {
+          tenantId: actor.tenantId,
+          userId: user.id,
+          role: dto.role,
+          hasAllBranchAccess: dto.hasAllBranchAccess ?? false,
+          allowedBranchIds: dto.allowedBranchIds ?? [],
+          status: 'ACTIVE',
+        },
+        include: {
+          user: {
+            select: {
+              id: true,
+              email: true,
+              fullName: true,
+              phone: true,
+              isActive: true,
+              isVerified: true,
+            },
+          },
+        },
+      });
+
+      await tx.authAuditLog.create({
+        data: {
+          tenantId: actor.tenantId,
+          userId: actor.sub,
+          action: 'EMPLOYEE_ADDED',
+          ipAddress: meta.ipAddress ?? null,
+          userAgent: meta.userAgent ?? null,
+          metadata: { targetUserId: user.id, role: dto.role },
+        },
+      });
+
+      await tx.outboxEvent.create({
+        data: {
+          eventType: 'identity.employee.invited',
+          eventVersion: '1.0',
+          tenantId: actor.tenantId,
+          correlationId: meta.correlationId,
+          payload: {
+            membershipId: membership.id,
+            userId: user.id,
+            email: user.email,
+            fullName: user.fullName,
+            role: dto.role,
+          },
+        },
+      });
+
+      return membership;
+    });
+  }
+
+  async updateEmployee(
+    actor: AuthenticatedJwtPayload,
+    membershipId: string,
+    dto: UpdateEmployeeDto,
+    meta: { ipAddress?: string; userAgent?: string },
+  ) {
+    if (dto.role === 'ORG_OWNER' && actor.role !== 'ORG_OWNER') {
+      throw new ForbiddenException('Only an Organization Owner can assign ORG_OWNER role');
+    }
+
+    return this.prisma.withRlsContext({ tenantId: actor.tenantId }, async (tx) => {
+      const target = await tx.tenantMembership.findFirst({
+        where: { id: membershipId, tenantId: actor.tenantId },
+      });
+      if (!target) {
+        throw new NotFoundException('Employee membership not found');
+      }
+      if (target.userId === actor.sub && dto.status === 'SUSPENDED') {
+        throw new BadRequestException('You cannot suspend your own membership');
+      }
+
+      const updated = await tx.tenantMembership.update({
+        where: { id: target.id },
+        data: {
+          role: dto.role,
+          hasAllBranchAccess: dto.hasAllBranchAccess,
+          allowedBranchIds: dto.allowedBranchIds,
+          status: dto.status,
+        },
+        include: {
+          user: {
+            select: {
+              id: true,
+              email: true,
+              fullName: true,
+              phone: true,
+              isActive: true,
+              isVerified: true,
+            },
+          },
+        },
+      });
+
+      await tx.authAuditLog.create({
+        data: {
+          tenantId: actor.tenantId,
+          userId: actor.sub,
+          action: 'EMPLOYEE_UPDATED',
+          ipAddress: meta.ipAddress ?? null,
+          userAgent: meta.userAgent ?? null,
+          metadata: { membershipId, changes: { ...dto } },
+        },
+      });
+
+      return updated;
+    });
+  }
+
   async getAuditLogs(tenantId: string, userId: string) {
     return this.prisma.withRlsContext({ tenantId, userId }, async (tx) => {
       return tx.authAuditLog.findMany({
@@ -413,6 +841,7 @@ export class AuthService {
     userId: string;
     email: string;
     fullName: string;
+    isVerified: boolean;
     tenantId: string;
     role: string;
     hasAllBranchAccess: boolean;
@@ -462,6 +891,7 @@ export class AuthService {
         id: params.userId,
         email: params.email,
         fullName: params.fullName,
+        isVerified: params.isVerified,
       },
       context: payload,
     };

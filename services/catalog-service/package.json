@@ -1,0 +1,37 @@
+{
+  "name": "@medistock/catalog-service",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "nest build",
+    "dev": "nest start --watch",
+    "start": "node dist/main.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prisma:generate": "npx prisma generate",
+    "prisma:migrate": "bash -c 'set -a && source .env && set +a && DATABASE_URL=\"$MIGRATOR_DATABASE_URL\" npx prisma migrate deploy'"
+  },
+  "dependencies": {
+    "@medistock/contracts": "workspace:*",
+    "@medistock/observability": "workspace:*",
+    "@medistock/tenancy": "workspace:*",
+    "@nestjs/common": "^11.0.1",
+    "@nestjs/config": "^4.0.0",
+    "@nestjs/core": "^11.0.1",
+    "@nestjs/jwt": "^11.0.0",
+    "@nestjs/platform-express": "^11.0.1",
+    "@nestjs/swagger": "^11.0.3",
+    "@prisma/client": "^6.6.0",
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.14.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1",
+    "swagger-ui-express": "^5.0.1"
+  },
+  "devDependencies": {
+    "@nestjs/cli": "^11.0.4",
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.10.0",
+    "prisma": "^6.6.0",
+    "typescript": "^5.7.3"
+  }
+}

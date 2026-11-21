@@ -1,0 +1,163 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model SalesOrder {
+  id               String   @id @default(uuid()) @db.Uuid
+  tenantId         String   @map("tenant_id") @db.Uuid
+  branchId         String   @map("branch_id") @db.Uuid
+  receiptNumber    String   @map("receipt_number")
+  idempotencyKey   String   @map("idempotency_key")
+  cashierId        String   @map("cashier_id") @db.Uuid
+  customerName     String?  @map("customer_name")
+  customerPhone    String?  @map("customer_phone")
+  prescriptionRef  String?  @map("prescription_ref")
+  subtotalEtb      Decimal  @map("subtotal_etb") @db.Decimal(14, 2)
+  discountEtb      Decimal  @default(0) @map("discount_etb") @db.Decimal(14, 2)
+  taxEtb           Decimal  @default(0) @map("tax_etb") @db.Decimal(14, 2)
+  totalEtb         Decimal  @map("total_etb") @db.Decimal(14, 2)
+  paymentMethod    String   @map("payment_method")
+  paymentReference    String?  @map("payment_reference")
+  paymentIntentTxRef  String?  @map("payment_intent_tx_ref")
+  amountTendered   Decimal? @map("amount_tendered") @db.Decimal(14, 2)
+  changeEtb        Decimal  @default(0) @map("change_etb") @db.Decimal(14, 2)
+  status           String   @default("COMPLETED")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  items   SaleItem[]
+  returns SalesReturn[]
+
+  @@unique([tenantId, branchId, receiptNumber])
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, branchId, createdAt])
+  @@map("sales_orders")
+}
+
+model SaleItem {
+  id             String  @id @default(uuid()) @db.Uuid
+  tenantId       String  @map("tenant_id") @db.Uuid
+  salesOrderId   String  @map("sales_order_id") @db.Uuid
+  medicineId     String  @map("medicine_id") @db.Uuid
+  medicineName   String  @map("medicine_name")
+  strength       String
+  taxCode        String  @map("tax_code")
+  taxRatePercent Decimal @map("tax_rate_percent") @db.Decimal(5, 2)
+  quantity       Int
+  unitPriceEtb   Decimal @map("unit_price_etb") @db.Decimal(12, 2)
+  lineTaxEtb     Decimal @map("line_tax_etb") @db.Decimal(12, 2)
+  lineTotalEtb   Decimal @map("line_total_etb") @db.Decimal(14, 2)
+
+  salesOrder       SalesOrder            @relation(fields: [salesOrderId], references: [id], onDelete: Cascade)
+  batchAllocations SaleBatchAllocation[]
+  returnItems      SalesReturnItem[]
+
+  @@index([salesOrderId])
+  @@map("sale_items")
+}
+
+model SaleBatchAllocation {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  salesOrderId String   @map("sales_order_id") @db.Uuid
+  saleItemId   String   @map("sale_item_id") @db.Uuid
+  batchId      String   @map("batch_id") @db.Uuid
+  batchNumber  String   @map("batch_number")
+  expiryDate   DateTime @map("expiry_date") @db.Date
+  quantity     Int
+
+  saleItem SaleItem @relation(fields: [saleItemId], references: [id], onDelete: Cascade)
+
+  @@index([salesOrderId])
+  @@map("sale_batch_allocations")
+}
+
+model SalesReturn {
+  id             String   @id @default(uuid()) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  branchId       String   @map("branch_id") @db.Uuid
+  salesOrderId   String   @map("sales_order_id") @db.Uuid
+  returnNumber   String   @map("return_number")
+  idempotencyKey String   @map("idempotency_key")
+  reason         String
+  refundMethod   String   @map("refund_method")
+  refundTotalEtb Decimal  @map("refund_total_etb") @db.Decimal(14, 2)
+  processedBy    String   @map("processed_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  salesOrder SalesOrder        @relation(fields: [salesOrderId], references: [id])
+  items      SalesReturnItem[]
+
+  @@unique([tenantId, returnNumber])
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, branchId])
+  @@map("sales_returns")
+}
+
+model SalesReturnItem {
+  id               String  @id @default(uuid()) @db.Uuid
+  tenantId         String  @map("tenant_id") @db.Uuid
+  salesReturnId    String  @map("sales_return_id") @db.Uuid
+  saleItemId       String  @map("sale_item_id") @db.Uuid
+  batchId          String  @map("batch_id") @db.Uuid
+  medicineId       String  @map("medicine_id") @db.Uuid
+  quantityReturned Int     @map("quantity_returned")
+  condition        String
+  refundAmountEtb  Decimal @map("refund_amount_etb") @db.Decimal(14, 2)
+
+  salesReturn SalesReturn @relation(fields: [salesReturnId], references: [id], onDelete: Cascade)
+  saleItem    SaleItem    @relation(fields: [saleItemId], references: [id])
+
+  @@index([salesReturnId])
+  @@map("sales_return_items")
+}
+
+model OutboxEvent {
+  id            String    @id @default(uuid()) @db.Uuid
+  eventType     String    @map("event_type")
+  eventVersion  String    @default("1.0") @map("event_version")
+  tenantId      String    @map("tenant_id") @db.Uuid
+  branchId      String?   @map("branch_id") @db.Uuid
+  correlationId String    @map("correlation_id")
+  payload       Json
+  occurredAt    DateTime  @default(now()) @map("occurred_at")
+  publishedAt   DateTime? @map("published_at")
+
+  @@index([publishedAt, occurredAt])
+  @@map("outbox_events")
+}
+
+model PaymentWebhookRoute {
+  txRef     String   @id @map("tx_ref")
+  tenantId  String   @map("tenant_id") @db.Uuid
+  provider  String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("payment_webhook_routes")
+}
+
+model PaymentIntent {
+  id                String    @id @default(uuid()) @db.Uuid
+  tenantId          String    @map("tenant_id") @db.Uuid
+  branchId          String    @map("branch_id") @db.Uuid
+  provider          String
+  txRef             String    @unique @map("tx_ref")
+  amountEtb         Decimal   @map("amount_etb") @db.Decimal(14, 2)
+  currency          String    @default("ETB")
+  status            String    @default("PENDING")
+  checkoutUrl       String?   @map("checkout_url")
+  providerReference String?   @map("provider_reference")
+  rawPayload        Json?     @map("raw_payload")
+  salesOrderId      String?   @map("sales_order_id") @db.Uuid
+  verifiedAt        DateTime? @map("verified_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  @@index([tenantId, status])
+  @@map("payment_intents")
+}

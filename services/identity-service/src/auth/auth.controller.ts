@@ -1,10 +1,30 @@
-import { Body, Controller, ForbiddenException, Get, Post, Req, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Request } from 'express';
 import { resolveCorrelationId, CORRELATION_ID_HEADER } from '@medistock/observability';
 import { PERMISSIONS } from '@medistock/contracts';
 import { AuthService } from './auth.service';
-import { LoginDto, RefreshTokenDto, RegisterOwnerDto, SwitchContextDto } from './dto/auth.dto';
+import {
+  CreateEmployeeDto,
+  LoginDto,
+  RefreshTokenDto,
+  RegisterOwnerDto,
+  ResendOtpDto,
+  SwitchContextDto,
+  VerifyOtpDto,
+  UpdateEmployeeDto,
+} from './dto/auth.dto';
 import { AuthenticatedRequest, JwtAuthGuard } from './auth.guard';
 
 @ApiTags('Auth')
@@ -19,6 +39,22 @@ export class AuthController {
       userAgent: req.headers['user-agent'],
       correlationId: resolveCorrelationId(req.headers[CORRELATION_ID_HEADER]),
     });
+  }
+
+  @Post('verify-otp')
+  verifyOtp(@Body() dto: VerifyOtpDto, @Req() req: Request) {
+    return this.authService.verifyOtp(dto, {
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
+  }
+
+  @Post('resend-otp')
+  resendOtp(@Body() dto: ResendOtpDto, @Req() req: Request) {
+    return this.authService.resendOtp(
+      dto,
+      resolveCorrelationId(req.headers[CORRELATION_ID_HEADER]),
+    );
   }
 
   @Post('login')
@@ -64,6 +100,47 @@ export class AuthController {
       },
       context: req.user,
     };
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Get('employees')
+  listEmployees(@Req() req: AuthenticatedRequest) {
+    if (!req.user.permissions.includes(PERMISSIONS.USER_READ)) {
+      throw new ForbiddenException('Missing user:read permission');
+    }
+    return this.authService.listEmployees(req.user.tenantId);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Post('employees')
+  createEmployee(@Body() dto: CreateEmployeeDto, @Req() req: AuthenticatedRequest) {
+    if (!req.user.permissions.includes(PERMISSIONS.USER_INVITE)) {
+      throw new ForbiddenException('Missing user:invite permission');
+    }
+    return this.authService.createEmployee(req.user, dto, {
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+      correlationId: resolveCorrelationId(req.headers[CORRELATION_ID_HEADER]),
+    });
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Patch('employees/:id')
+  updateEmployee(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateEmployeeDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    if (!req.user.permissions.includes(PERMISSIONS.USER_MANAGE)) {
+      throw new ForbiddenException('Missing user:manage permission');
+    }
+    return this.authService.updateEmployee(req.user, id, dto, {
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
   }
 
   @ApiBearerAuth()
