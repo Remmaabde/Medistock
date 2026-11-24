@@ -1,31 +1,38 @@
-import type { StaticImageData } from "next/image";
+interface StaticImageData {
+  src: string;
+  height: number;
+  width: number;
+  blurDataURL?: string;
+  blurWidth?: number;
+  blurHeight?: number;
+}
 
 declare module "*.webp" {
-  const data: StaticImageData;
-  export default data;
+  const src: StaticImageData;
+  export default src;
 }
 
 declare module "*.png" {
-  const data: StaticImageData;
-  export default data;
+  const src: StaticImageData;
+  export default src;
 }
 
 declare module "*.jpg" {
-  const data: StaticImageData;
-  export default data;
+  const src: StaticImageData;
+  export default src;
 }
 
 declare module "*.jpeg" {
-  const data: StaticImageData;
-  export default data;
+  const src: StaticImageData;
+  export default src;
 }
 
 declare module "*.gif" {
-  const data: StaticImageData;
-  export default data;
+  const src: StaticImageData;
+  export default src;
 }
 
 declare module "*.svg" {
-  const data: StaticImageData;
-  export default data;
+  const src: StaticImageData;
+  export default src;
 }
