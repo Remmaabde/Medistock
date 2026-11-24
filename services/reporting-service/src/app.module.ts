@@ -7,6 +7,8 @@ import { JwtAuthGuard } from './auth/jwt-auth.guard';
 import { PermissionsGuard } from './auth/permissions.guard';
 import { ReportingConsumerService } from './consumers/reporting-consumer.service';
 import { ReportsController } from './reports/reports.controller';
+import { AiAssistantController } from './ai/ai-assistant.controller';
+import { AiAssistantService } from './ai/ai-assistant.service';
 
 @Module({
   imports: [
@@ -19,7 +21,7 @@ import { ReportsController } from './reports/reports.controller';
     }),
     PrismaModule,
   ],
-  controllers: [HealthController, ReportsController],
-  providers: [JwtAuthGuard, PermissionsGuard, ReportingConsumerService],
+  controllers: [HealthController, ReportsController, AiAssistantController],
+  providers: [JwtAuthGuard, PermissionsGuard, ReportingConsumerService, AiAssistantService],
 })
 export class AppModule {}

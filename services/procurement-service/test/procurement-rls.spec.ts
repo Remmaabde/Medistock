@@ -2,7 +2,7 @@ import { INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import { randomUUID } from 'node:crypto';
-import * as request from 'supertest';
+import request from 'supertest';
 import { PERMISSIONS } from '@medistock/contracts';
 import { AppModule } from '../src/app.module';
 import { configureProcurementApp } from '../src/app.setup';

@@ -4,18 +4,22 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
+  Bot,
   Building2,
   CalendarClock,
   CheckCircle2,
   Pill,
   ScanBarcode,
   Settings,
+  Sparkles,
   Users,
 } from "lucide-react";
+import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { apiRequest } from "@/lib/api-client";
 import { formatDateByMode, formatEtb, t } from "@/lib/ethiopia";
 import { useSessionStore } from "@/stores/session-store";
@@ -23,31 +27,74 @@ import { useSessionStore } from "@/stores/session-store";
 interface OrgDetails {
   id: string;
   name: string;
-  tinNumber?: string | null;
-  efdaLicenseNumber?: string | null;
-  branches: Array<{ id: string; code: string; name: string; city?: string | null }>;
-  taxConfigs: Array<{ id: string; code: string; name: string; ratePercent: string }>;
+  branches: Array<{ id: string; code: string; name: string }>;
+  taxConfigs: Array<{ id: string; code: string; name: string }>;
+}
+
+interface ReportOverview {
+  totals: { orderCount: number; netSalesEtb: number; taxEtb: number };
+}
+
+interface ExpirySummary {
+  expired: unknown[];
+  critical30Days: unknown[];
 }
 
 export default function PharmacyDashboardPage() {
   const { accessToken, context, user, locale, calendarMode } = useSessionStore();
   const [org, setOrg] = useState<OrgDetails | null>(null);
+  const [overview, setOverview] = useState<ReportOverview | null>(null);
+  const [expiry, setExpiry] = useState<ExpirySummary | null>(null);
   const [needsBootstrap, setNeedsBootstrap] = useState(false);
+
+  // AI Copilot state
+  const [aiQuestion, setAiQuestion] = useState("");
+  const [aiAnswer, setAiAnswer] = useState<string | null>(null);
+  const [aiProvider, setAiProvider] = useState<string | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
 
   useEffect(() => {
     if (!accessToken) {
       setOrg(null);
       return;
     }
+
     apiRequest<OrgDetails>("/api/v1/tenants/organizations/current")
       .then((res) => {
         setOrg(res);
         setNeedsBootstrap(false);
       })
-      .catch(() => {
-        setNeedsBootstrap(true);
-      });
+      .catch(() => setNeedsBootstrap(true));
+
+    apiRequest<ReportOverview>("/api/v1/reports/overview")
+      .then(setOverview)
+      .catch(() => undefined);
+
+    apiRequest<ExpirySummary>("/api/v1/inventory/expiry-dashboard")
+      .then(setExpiry)
+      .catch(() => undefined);
   }, [accessToken, context?.tenantId]);
+
+  async function handleAskAi(e: React.FormEvent) {
+    e.preventDefault();
+    if (!aiQuestion.trim()) return;
+    setAiLoading(true);
+    try {
+      const res = await apiRequest<{ provider: string; answer: string }>(
+        "/api/v1/reports/ai-assistant",
+        {
+          method: "POST",
+          body: JSON.stringify({ question: aiQuestion, locale }),
+        },
+      );
+      setAiAnswer(res.answer);
+      setAiProvider(res.provider);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "AI Copilot unavailable");
+    } finally {
+      setAiLoading(false);
+    }
+  }
 
   return (
     <div className="space-y-6">
@@ -85,12 +132,8 @@ export default function PharmacyDashboardPage() {
               Sign in with your pharmacy account or register a new organization to manage branches, employees, and FEFO stock.
             </span>
             <div className="flex gap-2">
-              <Button asChild size="sm" variant="outline">
-                <Link href="/signin">Sign In</Link>
-              </Button>
-              <Button asChild size="sm">
-                <Link href="/signup">Register Pharmacy</Link>
-              </Button>
+              <Button asChild size="sm" variant="outline"><Link href="/signin">{t(locale, "signIn")}</Link></Button>
+              <Button asChild size="sm"><Link href="/signup">Register Pharmacy</Link></Button>
             </div>
           </AlertDescription>
         </Alert>
@@ -101,45 +144,49 @@ export default function PharmacyDashboardPage() {
           <AlertTriangle className="h-4 w-4" />
           <AlertTitle>Finish Organization Profile Setup</AlertTitle>
           <AlertDescription className="mt-2 flex items-center justify-between gap-3">
-            <span>
-              Your user account is active, but your Pharmacy Organization & Main Branch have not been initialized in Tenant Service yet.
-            </span>
-            <Button asChild size="sm">
-              <Link href="/dashboard/settings">Initialize Organization</Link>
-            </Button>
+            <span>Initialize your Pharmacy Organization & Main Branch in Tenant Service.</span>
+            <Button asChild size="sm"><Link href="/dashboard/settings">Initialize Organization</Link></Button>
           </AlertDescription>
         </Alert>
       )}
 
-      {/* KPI Cards */}
+      {/* Live KPI Cards */}
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         <Card>
           <CardHeader className="pb-2">
             <CardDescription>{t(locale, "todaySales")}</CardDescription>
-            <CardTitle className="text-2xl">{formatEtb(0)}</CardTitle>
+            <CardTitle className="text-2xl text-emerald-600">
+              {formatEtb(overview?.totals.netSalesEtb ?? 0)}
+            </CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-xs text-muted-foreground">Live POS activates in Phase 7 (Sales Service)</p>
+            <p className="text-xs text-muted-foreground">
+              {overview?.totals.orderCount ?? 0} completed POS order(s)
+            </p>
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader className="pb-2">
             <CardDescription>{t(locale, "expiringSoon")}</CardDescription>
-            <CardTitle className="text-2xl text-amber-600">0 Batches</CardTitle>
+            <CardTitle className="text-2xl text-amber-600">
+              {expiry?.critical30Days.length ?? 0} Batches
+            </CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-xs text-muted-foreground">FEFO batch engine activates in Phase 5</p>
+            <p className="text-xs text-muted-foreground">Monitored by FEFO engine</p>
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader className="pb-2">
-            <CardDescription>{t(locale, "lowStockItems")}</CardDescription>
-            <CardTitle className="text-2xl">0 SKUs</CardTitle>
+            <CardDescription>{t(locale, "expiredBlocked")}</CardDescription>
+            <CardTitle className="text-2xl text-destructive">
+              {expiry?.expired.length ?? 0} Batches
+            </CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-xs text-muted-foreground">Stock ledger alerts activate in Phases 5 & 8</p>
+            <p className="text-xs text-muted-foreground">Physically blocked from POS sale</p>
           </CardContent>
         </Card>
 
@@ -150,11 +197,43 @@ export default function PharmacyDashboardPage() {
           </CardHeader>
           <CardContent>
             <p className="text-xs text-muted-foreground">
-              {org ? `${org.taxConfigs.length} tax rule(s) configured` : "Sign in to view live branches"}
+              {org ? `${org.taxConfigs.length} tax rule(s) active` : "Sign in to view live branches"}
             </p>
           </CardContent>
         </Card>
       </div>
+
+      {/* Live AI Pharmacy Operations Copilot */}
+      <Card className="border-emerald-600/25">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <Bot className="h-5 w-5 text-emerald-600" />
+            {t(locale, "aiTitle")}
+            {aiProvider && <Badge variant="outline" className="ml-auto font-mono text-[11px]">{aiProvider}</Badge>}
+          </CardTitle>
+          <CardDescription>{t(locale, "aiSubtitle")}</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <form onSubmit={handleAskAi} className="flex flex-wrap gap-2">
+            <Input
+              value={aiQuestion}
+              onChange={(e) => setAiQuestion(e.target.value)}
+              placeholder={t(locale, "aiPlaceholder")}
+              className="flex-1"
+            />
+            <Button type="submit" disabled={!accessToken || aiLoading}>
+              <Sparkles className="mr-2 h-4 w-4" />
+              {aiLoading ? "..." : t(locale, "aiAskButton")}
+            </Button>
+          </form>
+
+          {aiAnswer && (
+            <div className="whitespace-pre-line rounded-lg border bg-muted/40 p-4 text-sm leading-relaxed">
+              {aiAnswer}
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       {/* Quick Operations Grid */}
       <div className="grid gap-4 md:grid-cols-3">
@@ -162,19 +241,13 @@ export default function PharmacyDashboardPage() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
               <Users className="h-4 w-4 text-emerald-600" />
-              Employees & RBAC (Live)
+              {t(locale, "employees")}
             </CardTitle>
-            <CardDescription>
-              Invite pharmacists, technicians, and cashiers with branch-restricted permissions.
-            </CardDescription>
+            <CardDescription>RBAC & branch-scoped staff accounts</CardDescription>
           </CardHeader>
           <CardContent className="flex items-center justify-between">
-            <Badge variant="default" className="gap-1 bg-emerald-600">
-              <CheckCircle2 className="h-3 w-3" /> Live API
-            </Badge>
-            <Button asChild size="sm" variant="outline">
-              <Link href="/dashboard/employees">Manage Staff</Link>
-            </Button>
+            <Badge className="gap-1 bg-emerald-600"><CheckCircle2 className="h-3 w-3" /> Live</Badge>
+            <Button asChild size="sm" variant="outline"><Link href="/dashboard/employees">{t(locale, "manageStaff")}</Link></Button>
           </CardContent>
         </Card>
 
@@ -182,19 +255,13 @@ export default function PharmacyDashboardPage() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
               <Settings className="h-4 w-4 text-blue-600" />
-              Branches & Tax Rules (Live)
+              {t(locale, "settings")}
             </CardTitle>
-            <CardDescription>
-              Manage Ethiopian branches (Sub-City/Woreda), EFDA licenses, and VAT/Exempt rules.
-            </CardDescription>
+            <CardDescription>Branches, EFDA license, VAT/Exempt rules</CardDescription>
           </CardHeader>
           <CardContent className="flex items-center justify-between">
-            <Badge variant="default" className="gap-1 bg-emerald-600">
-              <CheckCircle2 className="h-3 w-3" /> Live API
-            </Badge>
-            <Button asChild size="sm" variant="outline">
-              <Link href="/dashboard/settings">Open Settings</Link>
-            </Button>
+            <Badge className="gap-1 bg-emerald-600"><CheckCircle2 className="h-3 w-3" /> Live</Badge>
+            <Button asChild size="sm" variant="outline"><Link href="/dashboard/settings">{t(locale, "openSettings")}</Link></Button>
           </CardContent>
         </Card>
 
@@ -202,17 +269,13 @@ export default function PharmacyDashboardPage() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
               <CalendarClock className="h-4 w-4 text-amber-600" />
-              Next: Medicine Catalog & FEFO
+              {t(locale, "reportsAudit")}
             </CardTitle>
-            <CardDescription>
-              Phase 4 builds Medicine Catalog Service; Phase 5 builds Batches & FEFO Allocation.
-            </CardDescription>
+            <CardDescription>Daily Z-Reports, SMS logs & RabbitMQ Audit Trail</CardDescription>
           </CardHeader>
           <CardContent className="flex items-center justify-between">
-            <Badge variant="secondary">Next Sprint</Badge>
-            <Button asChild size="sm" variant="outline">
-              <Link href="/dashboard/pos">Preview POS</Link>
-            </Button>
+            <Badge className="gap-1 bg-emerald-600"><CheckCircle2 className="h-3 w-3" /> Live</Badge>
+            <Button asChild size="sm" variant="outline"><Link href="/dashboard/reports">{t(locale, "viewReports")}</Link></Button>
           </CardContent>
         </Card>
       </div>

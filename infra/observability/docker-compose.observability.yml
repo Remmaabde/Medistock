@@ -1,0 +1,46 @@
+name: medistock-obs
+
+services:
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: medistock-prometheus
+    ports: ["9090:9090"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+
+  loki:
+    image: grafana/loki:3.3.2
+    container_name: medistock-loki
+    ports: ["3100:3100"]
+
+  tempo:
+    image: grafana/tempo:2.6.1
+    container_name: medistock-tempo
+    command: ["-config.file=/etc/tempo.yaml"]
+    ports: ["3200:3200"]
+    volumes:
+      - ./tempo.yaml:/etc/tempo.yaml:ro
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.114.0
+    container_name: medistock-otel
+    command: ["--config=/etc/otelcol-config.yaml"]
+    ports:
+      - "4317:4317"
+      - "4318:4318"
+      - "8889:8889"
+    volumes:
+      - ./otel-collector.yaml:/etc/otelcol-config.yaml:ro
+    depends_on: [tempo]
+
+  grafana:
+    image: grafana/grafana:11.3.1
+    container_name: medistock-grafana
+    ports: ["3090:3000"]
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: medistock_grafana_dev
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+    depends_on: [prometheus, loki, tempo]

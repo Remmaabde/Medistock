@@ -7,11 +7,11 @@ FROM base AS builder
 ARG NEXT_PUBLIC_API_URL=http://localhost:8080
 ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
 
-COPY package.json pnpm-workspace.yaml tsconfig.base.json ./
+COPY package.json pnpm-workspace.yaml tsconfig.json tsconfig.base.json turbo.json ./
 COPY pnpm-lock.yaml* ./
 COPY packages ./packages
 COPY apps/web/package.json ./apps/web/package.json
-RUN pnpm install --frozen-lockfile --filter ./apps/web...
+RUN pnpm install --frozen-lockfile --filter ./apps/web... --filter "./packages/*"
 COPY apps/web ./apps/web
 RUN pnpm build:packages
 RUN pnpm --filter ./apps/web build
