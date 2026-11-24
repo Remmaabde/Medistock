@@ -1,0 +1,179 @@
+================================================================================
+  MEDISTOCK — DEEP ARCHITECTURE, TECHNOLOGY STACK & CUSTOMIZATION ENGINEERING BOOK
+================================================================================
+
+TABLE OF CONTENTS
+-----------------
+CHAPTER 1: Why MediStock Is Architected This Way (Real Pharmacy Failure Modes)
+CHAPTER 2: Complete Technology Stack & Why Every Single Tool Was Chosen
+CHAPTER 3: Deep Dive Into All 8 Microservices & Their Exact Databases
+CHAPTER 4: Multi-Tenancy & PostgreSQL Row-Level Security (Line-by-Line Mechanics)
+CHAPTER 5: Distributed Reliability (FEFO Locks, Sagas, Outbox Relay & DLQs)
+CHAPTER 6: Frontend Next.js 16 Architecture, Zustand, Print Portals & Amharic
+CHAPTER 7: Developer Customization Cookbook (How to Extend MediStock Yourself)
+CHAPTER 8: DevOps, CI/CD, Docker, Kubernetes/Helm & Observability Walkthrough
+
+--------------------------------------------------------------------------------
+CHAPTER 1: WHY MEDISTOCK IS ARCHITECTED THIS WAY
+--------------------------------------------------------------------------------
+A real pharmacy SaaS handles life-critical clinical stock AND tax/cash money.
+Unlike a tutorial CRUD app, MediStock enforces four non-negotiable invariants:
+
+1. EXPIRED / RECALLED DRUGS CANNOT BE SOLD:
+   UI warnings can be bypassed or lag behind caches. MediStock blocks expired,
+   quarantined, and recalled batches inside PostgreSQL queries evaluated in
+   Ethiopian local time:
+     AND status = 'ACTIVE'
+     AND expiry_date > (NOW() AT TIME ZONE 'Africa/Addis_Ababa')::date
+
+2. ZERO OVERSELLING UNDER CONCURRENT CASHIERS:
+   If 5 units remain and 2 cashiers click Checkout at the same millisecond, naive
+   "read balance -> subtract in JS -> update DB" code sells 10 units (-5 stock).
+   MediStock wraps FEFO allocation in a PostgreSQL transaction using pessimistic
+   row locks (SELECT ... FOR UPDATE ORDER BY expiry_date ASC) plus a database
+   CHECK (quantity_available >= 0) constraint.
+
+3. PURCHASE ORDERS NEVER CREATE PHANTOM STOCK:
+   Creating a Purchase Order only records intent to buy. Stock balances change
+   ONLY when a pharmacist confirms a Goods Received Note (GRN) with verified
+   batch numbers and expiry dates.
+
+4. STRICT MULTI-TENANT ISOLATION (PHARMACY A != PHARMACY B):
+   Multiple competing pharmacies run on the same SaaS cluster. Even if an
+   engineer forgets a WHERE tenant_id = ? filter in code, PostgreSQL itself
+   blocks cross-tenant access via FORCE ROW LEVEL SECURITY.
+
+--------------------------------------------------------------------------------
+CHAPTER 2: COMPLETE TECHNOLOGY STACK & RATIONALE
+--------------------------------------------------------------------------------
+  * Monorepo Engine: pnpm 9 workspaces + Turborepo
+    - Shared packages (packages/contracts, tenancy, observability, messaging)
+      compile to CommonJS + .d.ts so NestJS services & Next.js share types
+      without publishing private npm packages.
+    - Runtime remains 100% microservices: 8 separate Dockerfiles & 8 DBs.
+
+  * Frontend: Next.js 16 (App Router) + React 19 + TypeScript + Tailwind v4
+    - UI Components: shadcn/ui (Radix / Base UI accessible primitives)
+    - State: Zustand (persisted JWT + active tenant/branch + EN/AM locale)
+    - Tables/Charts: TanStack Table v9 + Recharts v3.8 + Lucide icons
+
+  * Backend: NestJS 11 + TypeScript + Prisma 6 + class-validator + Swagger
+    - ValidationPipe(whitelist: true, forbidNonWhitelisted: true, transform: true)
+      rejects unknown/spoofed JSON properties (like spoofed tenantId!).
+    - Isolated Prisma client output per service (../generated/prisma) prevents
+      pnpm store collisions across 8 services.
+
+  * Data & Messaging:
+    - PostgreSQL 16 (8 logical DBs: medistock_identity, tenant, catalog,
+      inventory, procurement, sales, notification, reporting)
+    - Valkey 8 (BSD-licensed open-source Redis fork)
+    - RabbitMQ 4 (Topic exchange medistock.events + Dead-Letter medistock.dlq)
+
+  * Observability:
+    - OpenTelemetry Collector + Prometheus + Loki + Grafana Tempo + Grafana (:3090)
+
+  * CI/CD & Cloud-Native:
+    - GitHub Actions + Trivy Security Scanner + GHCR Container Registry
+    - Docker Compose (dev + prod) + Helm + ArgoCD GitOps + OpenTofu IaC
+
+--------------------------------------------------------------------------------
+CHAPTER 3: DEEP DIVE INTO ALL 8 MICROSERVICES
+--------------------------------------------------------------------------------
+1. IDENTITY SERVICE (services/identity-service | Port 3001 | medistock_identity)
+   Tables: users, otp_challenges, tenant_memberships, refresh_tokens,
+           auth_audit_logs, outbox_events.
+   - Password hashing: Node native crypto.scrypt (zero C++ build failures) +
+     crypto.timingSafeEqual.
+   - OTP: CSPRNG randomInt(100000, 1000000), stored SHA-256 hashed, 10m expiry,
+     5-attempt brute-force lock, 60s resend cooldown.
+   - Refresh Token Rotation: Each /refresh revokes old token & issues new one.
+     Replaying an already-revoked token triggers theft detection and revokes
+     ALL active sessions for that user+tenant.
+
+2. TENANT SERVICE (services/tenant-service | Port 3002 | medistock_tenant)
+   Tables: organizations, branches, tenant_tax_configs, outbox_events.
+   - Stores TIN, EFDA license, ETB currency, Africa/Addis_Ababa timezone,
+     EN/AM locale, DUAL calendar mode, and configurable tax presets
+     (EXEMPT_0 0%, VAT_15 15%, TOT, etc.).
+
+3. CATALOG SERVICE (services/catalog-service | Port 3003 | medistock_catalog)
+   Tables: medicine_categories, medicines, outbox_events.
+   - Hybrid RLS Policy:
+     SELECT allows (tenant_id IS NULL OR tenant_id = current_tenant_id).
+     INSERT/UPDATE/DELETE strictly enforces tenant_id = current_tenant_id.
+     Result: Every pharmacy gets global Ethiopian essential drugs on Day 1,
+     while custom drugs & custom ETB pricing remain 100% private per tenant!
+
+4. INVENTORY SERVICE (services/inventory-service | Port 3004 | medistock_inventory)
+   Tables: batches, stock_reservations, stock_movements, medicine_recalls, outbox_events.
+   - Immutable Ledger: Every receipt, sale reserve, commit, release, return,
+     damage, quarantine, or recall inserts an audit row into stock_movements.
+   - FEFO Engine (/stock/reserve): Locks rows with SELECT ... FOR UPDATE ordered
+     by expiry_date ASC, received_at ASC, id ASC (deterministic sorting prevents
+     deadlocks when two cashiers buy multiple overlapping medicines!).
+
+5. PROCUREMENT SERVICE (services/procurement-service | Port 3005 | medistock_procurement)
+   Tables: suppliers, purchase_orders, purchase_order_items, goods_receipts,
+           goods_receipt_items, outbox_events.
+   - Confirming a GRN calls Inventory POST /batches/receive-bulk (5s timeout,
+     idempotent by grnNumber) BEFORE committing the GRN locally.
+
+6. SALES SERVICE (services/sales-service | Port 3006 | medistock_sales)
+   Tables: sales_orders, sale_items, sale_batch_allocations, sales_returns,
+           sales_return_items, payment_intents, payment_webhook_routes, outbox_events.
+   - Checkout Saga:
+     (1) Check idempotencyKey -> (2) Lookup authoritative ETB prices & tax % ->
+     (3) Enforce prescriptionRef for CONTROLLED_NARCOTIC/PSYCHOTROPIC ->
+     (4) Reserve FEFO stock -> (5) Commit local order + Outbox (release stock if
+     DB fails!) -> (6) Commit reservation in Inventory.
+
+7. NOTIFICATION SERVICE (services/notification-service | Port 3007 | medistock_notification)
+   Tables: notifications, delivery_logs, processed_events.
+   - RabbitMQ consumer (queue: notification-service.events) + internal OTP API.
+   - Sends real SMTP email (nodemailer) & real Ethiopian SMS (AfroMessage).
+
+8. REPORTING SERVICE (services/reporting-service | Port 3008 | medistock_reporting)
+   Tables: daily_sales_summaries, audit_trail_entries, processed_events.
+   - CQRS Read-Model Projector: Consumes '#' from medistock.events, updates
+     daily Cash vs Telebirr vs Digital vs Tax totals, and powers the AI Copilot.
+
+--------------------------------------------------------------------------------
+CHAPTER 4: MULTI-TENANCY & POSTGRESQL RLS MECHANICS
+--------------------------------------------------------------------------------
+In infra/postgres/01-init-databases.sh, we intentionally create TWO roles:
+  1) medistock_migrator -> Owns tables and runs Prisma schema migrations.
+  2) medistock_app      -> NOSUPERUSER NOBYPASSRLS (used by running services!).
+
+Why? In PostgreSQL, superusers and BYPASSRLS roles silently skip RLS policies!
+Every service transaction executes:
+  SELECT set_config('app.current_tenant_id', '<jwt-tenant-uuid>', true);
+The 'true' third argument makes the setting LOCAL to that single transaction,
+so Prisma connection-pool reuse NEVER leaks Tenant A's setting into Tenant B!
+
+--------------------------------------------------------------------------------
+CHAPTER 5: HOW TO CUSTOMIZE & EXTEND MEDISTOCK (DEVELOPER COOKBOOK)
+--------------------------------------------------------------------------------
+A. HOW TO ADD A 9TH MICROSERVICE (e.g., insurance-service on port 3009):
+   1. Add "medistock_insurance" to infra/postgres/01-init-databases.sh & create DB.
+   2. Copy services/tenant-service -> services/insurance-service.
+   3. Update package.json ("@medistock/insurance-service"), .env (PORT=3009),
+      and prisma/schema.prisma (keep output = "../generated/prisma").
+   4. Add /api/v1/insurance proxy block to infra/nginx/nginx.conf & nginx.docker.conf.
+   5. Add insurance-service to infra/helm/medistock/values.yaml & docker-compose.
+
+B. HOW TO ADD MORE AMHARIC TRANSLATIONS:
+   Edit apps/web/src/lib/ethiopia.ts -> add keys to both DICTIONARY.en and
+   DICTIONARY.am -> use {t(locale, "yourKey")} inside any React component.
+
+C. HOW TO ENABLE LOCAL PRIVATE AI (OLLAMA) FOR FREE:
+   1. Install Ollama on Ubuntu: curl -fsSL https://ollama.com/install.sh | sh
+   2. Pull model: ollama pull llama3.2
+   3. Set in services/reporting-service/.env:
+      AI_PROVIDER=ollama
+      AI_API_URL=http://localhost:11434/api/chat
+      AI_MODEL=llama3.2
+
+D. HOW TO CUSTOMIZE TAX RULES OR RECEIPT HEADERS:
+   Never edit code! Go to /dashboard/settings -> Tax Rules -> add TOT 2%,
+   VAT 15%, or Exempt 0%, and assign the tax code to medicines in /dashboard/catalog.
+================================================================================

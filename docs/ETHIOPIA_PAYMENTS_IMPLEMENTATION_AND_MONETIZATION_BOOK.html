@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>MediStock — Ethiopia Payments, Implementation &amp; Monetization Playbook</title>
+  <style>
+    @page { size: A4; margin: 14mm; }
+    body { font-family: 'Liberation Sans', Arial, sans-serif; color: #111827; line-height: 1.5; max-width: 920px; margin: 0 auto; padding: 20px; }
+    h1 { color: #059669; border-bottom: 2px solid #059669; padding-bottom: 8px; font-size: 20px; }
+    pre { font-family: 'Liberation Mono', 'Courier New', monospace; font-size: 10.5px; line-height: 1.45; background: #f9fafb; border: 1px solid #e5e7eb; padding: 14px; border-radius: 8px; white-space: pre-wrap; word-break: break-word; }
+  </style>
+</head>
+<body>
+  <h1>MediStock — Ethiopia Payments, Implementation &amp; Monetization Playbook</h1>
+  <pre>================================================================================
+  MEDISTOCK ETHIOPIA — REAL PAYMENTS, PHARMACY ROLLOUT &amp; MONETIZATION PLAYBOOK
+================================================================================
+
+PART 1: HOW TO INTEGRATE REAL PAYMENTS &amp; SMS IN ETHIOPIA
+--------------------------------------------------------------------------------
+
+A. OPTION 1 — CHAPA ETHIOPIA (FASTEST FOR TELEBIRR + CBE BIRR + CARDS)
+Why start with Chapa? One integration unlocks Telebirr, CBE Birr, Amole,
+and local bank cards without negotiating separate contracts per bank.
+
+Step-by-Step Setup:
+  1. Register at https://dashboard.chapa.co with your Ethiopian Business License,
+     TIN certificate, and Ethiopian bank settlement account.
+  2. Immediately get TEST keys (CHASECK_TEST-...) for free sandbox testing, and
+     LIVE keys (CHASECK_LIVE-...) once KYC is approved (usually 1-3 business days).
+  3. Put your secret key in services/sales-service/.env:
+       PAYMENT_SANDBOX_MODE=false
+       CHAPA_SECRET_KEY=CHASECK_TEST-your-real-key
+       CHAPA_WEBHOOK_SECRET=your-webhook-secret
+       PUBLIC_GATEWAY_URL=https://api.yourpharmacy.et
+  4. Restart sales-service. Now when a cashier clicks &quot;Pay via Chapa ET&quot; at POS:
+       - sales-service calls POST https://api.chapa.co/v1/transaction/initialize
+       - Customer opens Chapa hosted checkout / QR &amp; pays with Telebirr or CBE.
+       - Chapa calls POST /api/v1/sales/payments/webhooks/chapa (verified via
+         HMAC-SHA256 x-chapa-signature) AND POS clicks &quot;Verify Payment&quot; which
+         calls GET /v1/transaction/verify/{txRef} to confirm currency==&#x27;ETB&#x27;
+         and amount &gt;= totalEtb before releasing FEFO stock!
+
+B. OPTION 2 — TELEBIRR DIRECT MERCHANT API (ETHIO TELECOM H5 / C2B)
+Use this when your pharmacy chain wants direct Ethio Telecom settlement with
+lower transaction fees.
+
+Step-by-Step Setup:
+  1. Apply for a Telebirr Merchant ShortCode &amp; Developer Portal access at Ethio
+     Telecom (https://developerportal.ethiotelebirr.et).
+  2. Generate your RSA-2048 key pair on Ubuntu:
+       openssl genrsa -out telebirr_private.pem 2048
+       openssl rsa -in telebirr_private.pem -pubout -out telebirr_public.pem
+  3. Upload your public key in the Telebirr portal and obtain:
+       - TELEBIRR_FABRIC_APP_ID
+       - TELEBIRR_APP_SECRET
+       - TELEBIRR_MERCHANT_APP_ID
+       - TELEBIRR_SHORT_CODE
+       - TELEBIRR_PUBLIC_KEY_PEM (Ethio Telecom&#x27;s public key for webhook verify)
+  4. Paste these into services/sales-service/.env with PAYMENT_SANDBOX_MODE=false.
+     MediStock&#x27;s PaymentsService automatically:
+       - Calls /payment/v1/token (ApplyFabricToken)
+       - Signs /payment/v1/merchant/preOrder with SHA256WithRSA
+       - Verifies Ethio Telecom&#x27;s async notifyUrl callback RSA signature.
+
+C. PRACTICAL REAL-WORLD FALLBACK AT ETHIOPIAN PHARMACY COUNTERS
+Many walk-in patients scan a laminated Telebirr Merchant QR sticker on the desk.
+MediStock supports BOTH:
+  * Automated API Checkout (Chapa / Telebirr Direct button)
+  * Manual Verification Mode (select TELEBIRR or CBE_BIRR, type the SMS
+    transaction ID e.g. &quot;BGE82910X&quot; in Reference, and complete sale immediately).
+
+D. REAL ETHIOPIAN SMS (AFROMESSAGE) &amp; EMAIL OTP SETUP
+  1. Email (Free): Create a Brevo (300/day free) or Resend account, or Gmail App
+     Password -&gt; set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS in
+     services/notification-service/.env.
+  2. SMS (+251): Register at https://afromessage.com (supports Ethio Telecom &amp;
+     Safaricom Ethiopia, payable via Ethiopian bank transfer/Telebirr). Put your
+     API key into AFROMESSAGE_API_KEY in services/notification-service/.env.
+     Both signup OTPs AND post-payment customer SMS receipts fire automatically!
+
+--------------------------------------------------------------------------------
+PART 2: HOW TO IMPLEMENT MEDISTOCK IN A REAL ETHIOPIAN PHARMACY
+--------------------------------------------------------------------------------
+1. HARDWARE CHECKLIST PER BRANCH COUNTER (~25,000 - 45,000 ETB total):
+   * 1x Standard Laptop/Mini-PC (or Android tablet via browser)
+   * 1x 80mm USB Thermal Receipt Printer (prints crisp black-on-white receipts)
+   * 1x 1D/2D USB Barcode Scanner (works as keyboard input in POS Search box!)
+   * 1x 650VA/1000VA UPS + 4G Ethio Telecom/Safaricom backup Wi-Fi router
+
+2. BEFORE GO-LIVE (MANDATORY REGULATORY VALIDATION):
+   * Sit with the licensed Chief Pharmacist to confirm:
+     - Which Narcotic/Psychotropic drugs require mandatory Prescription Ref #
+     - Whether their branch uses a physical Ministry of Revenue (MOR) fiscal
+       register machine alongside MediStock receipts
+     - Exact VAT-exempt vs 15% VAT classification for supplements/cosmetics
+
+3. 5-DAY PHARMACY ONBOARDING PLAYBOOK:
+   * Day 1: Register pharmacy org, add branches, set tax rules, create cashier &amp;
+            pharmacist accounts with branch-restricted permissions.
+   * Day 2: Import / add pharmacy-specific medicines &amp; custom ETB selling prices.
+   * Day 3: Physical shelf stock count -&gt; enter every batch # and expiry date via
+            &quot;Receive Opening Batch&quot; or GRN. Quarantine any expired boxes found!
+   * Day 4: Train cashiers on barcode POS, Telebirr ref capture, returns, and
+            train managers on Expiry Watch + Daily Z-Report reconciliation.
+   * Day 5: Live pilot launch + verify nightly automated backup restoration.
+
+--------------------------------------------------------------------------------
+PART 3: HOW TO GENERATE MONEY WITH MEDISTOCK (SAAS BUSINESS MODEL IN ETHIOPIA)
+--------------------------------------------------------------------------------
+Pharmacies in Ethiopia urgently need expiry loss reduction &amp; theft prevention.
+Even preventing ONE expired box of insulin or antibiotics per month saves a
+pharmacy 2,000 - 10,000 ETB—making your SaaS easily pay for itself!
+
+1. RECOMMENDED SAAS PRICING TIERS (RECURRING MONTHLY ETB):
+   * STARTER PLAN (Single Independent Pharmacy):
+     - Price: 2,000 ETB / month (or 20,000 ETB / year — 2 months free)
+     - Includes: 1 branch, up to 5 users, POS, Catalog, FEFO Batches, Expiry Watch.
+   * GROWTH PLAN (Multi-Branch Pharmacy):
+     - Price: 5,000 ETB / month (up to 3 branches, +1,500 ETB per extra branch)
+     - Includes: Suppliers, PO/GRN Workbench, Telebirr/Chapa POS, Z-Reports,
+       AI Copilot, SMS receipts (100 SMS/mo included).
+   * ENTERPRISE CHAIN / WHOLESALER PLAN:
+     - Price: 12,000 - 25,000 ETB / month
+     - Includes: Unlimited branches, dedicated DB backups, custom EFDA reports,
+       priority phone support.
+
+2. HIGH-MARGIN ADD-ON REVENUE STREAMS:
+   * One-Time Onboarding, Stock Count &amp; Training Fee: 8,000 - 20,000 ETB per shop
+     (covers setting up their printer, scanner, and entering initial batches).
+   * SMS Bundle Reselling: Buy bulk SMS at ~0.35-0.50 ETB/SMS and sell 1,000-SMS
+     packs at 750 - 900 ETB.
+   * Hardware Package Commission: Bundle laptop + thermal printer + 2D scanner
+     with a 15-20% installation margin.
+
+3. UNIT ECONOMICS EXAMPLE (REALISTIC TARGET):
+   * 30 pharmacies @ avg 3,500 ETB/mo = 105,000 ETB/month recurring revenue
+   * + 4 new onboarding setups/mo @ 10,000 ETB = +40,000 ETB/month
+   * Total Monthly Revenue = ~145,000 ETB/month
+   * Infrastructure Cost (8GB VPS + R2 Backups + Domain) = ~3,500 ETB/month!
+   * Gross Margin &gt; 95%!
+================================================================================
+</pre>
+</body>
+</html>

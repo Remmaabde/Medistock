@@ -1,0 +1,199 @@
+name: medistock-prod
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: postgres
+      MIGRATOR_DB_PASSWORD: ${MIGRATOR_DB_PASSWORD}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
+    volumes:
+      - prod_postgres_data:/var/lib/postgresql/data
+      - ./postgres/01-init-databases.sh:/docker-entrypoint-initdb.d/01-init-databases.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  valkey:
+    image: valkey/valkey:8.1-alpine
+    restart: always
+    command: ["valkey-server", "--requirepass", "${VALKEY_PASSWORD}", "--appendonly", "yes"]
+    volumes: [prod_valkey_data:/data]
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli -a ${VALKEY_PASSWORD} ping | grep PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    restart: always
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    volumes: [prod_rabbitmq_data:/var/lib/rabbitmq]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  identity-service:
+    image: ${IMAGE_PREFIX}-identity-service:${IMAGE_TAG:-latest}
+    restart: always
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      DATABASE_URL: postgresql://medistock_app:${APP_DB_PASSWORD}@postgres:5432/medistock_identity?schema=public
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672
+      NOTIFICATION_SERVICE_URL: http://notification-service:3007
+      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY}
+      CORS_ORIGIN: ${WEB_APP_URL}
+
+  tenant-service:
+    image: ${IMAGE_PREFIX}-tenant-service:${IMAGE_TAG:-latest}
+    restart: always
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      NODE_ENV: production
+      PORT: 3002
+      DATABASE_URL: postgresql://medistock_app:${APP_DB_PASSWORD}@postgres:5432/medistock_tenant?schema=public
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
+      CORS_ORIGIN: ${WEB_APP_URL}
+
+  catalog-service:
+    image: ${IMAGE_PREFIX}-catalog-service:${IMAGE_TAG:-latest}
+    restart: always
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      NODE_ENV: production
+      PORT: 3003
+      DATABASE_URL: postgresql://medistock_app:${APP_DB_PASSWORD}@postgres:5432/medistock_catalog?schema=public
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
+      CORS_ORIGIN: ${WEB_APP_URL}
+
+  inventory-service:
+    image: ${IMAGE_PREFIX}-inventory-service:${IMAGE_TAG:-latest}
+    restart: always
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    environment:
+      NODE_ENV: production
+      PORT: 3004
+      DATABASE_URL: postgresql://medistock_app:${APP_DB_PASSWORD}@postgres:5432/medistock_inventory?schema=public
+      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
+      CORS_ORIGIN: ${WEB_APP_URL}
+
+  procurement-service:
+    image: ${IMAGE_PREFIX}-procurement-service:${IMAGE_TAG:-latest}
+    restart: always
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    environment:
+      NODE_ENV: production
+      PORT: 3005
+      DATABASE_URL: postgresql://medistock_app:${APP_DB_PASSWORD}@postgres:5432/medistock_procurement?schema=public
+      INVENTORY_SERVICE_URL: http://inventory-service:3004
+      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
+      CORS_ORIGIN: ${WEB_APP_URL}
+
+  sales-service:
+    image: ${IMAGE_PREFIX}-sales-service:${IMAGE_TAG:-latest}
+    restart: always
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    environment:
+      NODE_ENV: production
+      PORT: 3006
+      DATABASE_URL: postgresql://medistock_app:${APP_DB_PASSWORD}@postgres:5432/medistock_sales?schema=public
+      TENANT_SERVICE_URL: http://tenant-service:3002
+      CATALOG_SERVICE_URL: http://catalog-service:3003
+      INVENTORY_SERVICE_URL: http://inventory-service:3004
+      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
+      CORS_ORIGIN: ${WEB_APP_URL}
+      PUBLIC_GATEWAY_URL: ${PUBLIC_GATEWAY_URL}
+      WEB_APP_URL: ${WEB_APP_URL}
+      PAYMENT_SANDBOX_MODE: ${PAYMENT_SANDBOX_MODE:-false}
+      CHAPA_SECRET_KEY: ${CHAPA_SECRET_KEY:-}
+      CHAPA_WEBHOOK_SECRET: ${CHAPA_WEBHOOK_SECRET:-}
+      TELEBIRR_FABRIC_APP_ID: ${TELEBIRR_FABRIC_APP_ID:-}
+      TELEBIRR_APP_SECRET: ${TELEBIRR_APP_SECRET:-}
+      TELEBIRR_MERCHANT_APP_ID: ${TELEBIRR_MERCHANT_APP_ID:-}
+      TELEBIRR_SHORT_CODE: ${TELEBIRR_SHORT_CODE:-}
+      TELEBIRR_PRIVATE_KEY_PEM: ${TELEBIRR_PRIVATE_KEY_PEM:-}
+      TELEBIRR_PUBLIC_KEY_PEM: ${TELEBIRR_PUBLIC_KEY_PEM:-}
+
+  notification-service:
+    image: ${IMAGE_PREFIX}-notification-service:${IMAGE_TAG:-latest}
+    restart: always
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    environment:
+      NODE_ENV: production
+      PORT: 3007
+      DATABASE_URL: postgresql://medistock_app:${APP_DB_PASSWORD}@postgres:5432/medistock_notification?schema=public
+      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
+      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      AFROMESSAGE_API_KEY: ${AFROMESSAGE_API_KEY:-}
+      AFROMESSAGE_SENDER_ID: ${AFROMESSAGE_SENDER_ID:-MediStock}
+      CORS_ORIGIN: ${WEB_APP_URL}
+
+  reporting-service:
+    image: ${IMAGE_PREFIX}-reporting-service:${IMAGE_TAG:-latest}
+    restart: always
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    environment:
+      NODE_ENV: production
+      PORT: 3008
+      DATABASE_URL: postgresql://medistock_app:${APP_DB_PASSWORD}@postgres:5432/medistock_reporting?schema=public
+      CATALOG_SERVICE_URL: http://catalog-service:3003
+      INVENTORY_SERVICE_URL: http://inventory-service:3004
+      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
+      CORS_ORIGIN: ${WEB_APP_URL}
+
+  web:
+    image: ${IMAGE_PREFIX}-web:${IMAGE_TAG:-latest}
+    restart: always
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: always
+    ports:
+      - "${NGINX_BIND_IP:-127.0.0.1}:${NGINX_PORT:-8080}:80"
+    volumes:
+      - ./nginx/nginx.docker.conf:/etc/nginx/nginx.conf:ro
+    depends_on: [web, identity-service, tenant-service, catalog-service, inventory-service, procurement-service, sales-service, notification-service, reporting-service]
+
+volumes:
+  prod_postgres_data:
+  prod_valkey_data:
+  prod_rabbitmq_data:
