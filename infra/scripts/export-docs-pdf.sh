@@ -2,6 +2,7 @@
 set -euo pipefail
 
 BOOKS=(
+  "MEDISTOCK_MASTER_GUIDE|MediStock — Master Quick Reference"
   "MEDISTOCK_DEEP_ENGINEERING_BOOK|MediStock — Deep Architecture & Engineering Book"
   "ETHIOPIA_PAYMENTS_IMPLEMENTATION_AND_MONETIZATION_BOOK|MediStock — Ethiopia Payments, Implementation & Monetization Playbook"
 )
@@ -12,10 +13,6 @@ mkdir -p "$DESKTOP_DIR"
 for entry in "${BOOKS[@]}"; do
   IFS='|' read -r base title <<< "$entry"
   TXT_IN="docs/${base}.txt"
-  if [ ! -f "$TXT_IN" ]; then
-    echo "[SKIP] Missing $TXT_IN"
-    continue
-  fi
   HTML_OUT="docs/${base}.html"
   PDF_OUT="docs/${base}.pdf"
 
@@ -49,26 +46,21 @@ PYEOF
 
   if command -v google-chrome >/dev/null 2>&1; then
     google-chrome --headless --no-sandbox --disable-gpu --print-to-pdf="$PDF_OUT" "file://$(pwd)/$HTML_OUT"
-    echo "[PDF OK] $PDF_OUT"
   elif command -v chromium >/dev/null 2>&1; then
     chromium --headless --no-sandbox --disable-gpu --print-to-pdf="$PDF_OUT" "file://$(pwd)/$HTML_OUT"
-    echo "[PDF OK] $PDF_OUT"
   elif command -v chromium-browser >/dev/null 2>&1; then
     chromium-browser --headless --no-sandbox --disable-gpu --print-to-pdf="$PDF_OUT" "file://$(pwd)/$HTML_OUT"
-    echo "[PDF OK] $PDF_OUT"
   elif command -v libreoffice >/dev/null 2>&1; then
     libreoffice --headless --convert-to pdf --outdir docs "$HTML_OUT" >/dev/null
-    echo "[PDF OK] $PDF_OUT"
   elif command -v wkhtmltopdf >/dev/null 2>&1; then
     wkhtmltopdf "$HTML_OUT" "$PDF_OUT"
-    echo "[PDF OK] $PDF_OUT"
   else
-    echo "[HTML/TXT OK] Install wkhtmltopdf (sudo apt install -y wkhtmltopdf) and re-run to auto-render PDF: $HTML_OUT"
+    echo "[INFO] No headless PDF tool found yet. Run: sudo apt install -y wkhtmltopdf && ./infra/scripts/export-docs-pdf.sh"
   fi
 
   cp -f "$TXT_IN" "$HTML_OUT" "$DESKTOP_DIR/"
   [ -f "$PDF_OUT" ] && cp -f "$PDF_OUT" "$DESKTOP_DIR/"
 done
 
-echo "All books copied to: $DESKTOP_DIR"
+echo "Files exported to $DESKTOP_DIR:"
 ls -lh "$DESKTOP_DIR"

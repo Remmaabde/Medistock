@@ -133,7 +133,7 @@ export function NavUser({
             <DialogDescription>Server-verified JWT claims active in your session.</DialogDescription>
           </DialogHeader>
           <div className="space-y-3 text-sm">
-            <div className="rounded-lg border bg-muted/30 p-3 space-y-1.5">
+            <div className="space-y-1.5 rounded-lg border bg-muted/30 p-3">
               <div><span className="text-muted-foreground">Operator:</span> <strong>{user.name}</strong></div>
               <div><span className="text-muted-foreground">Email:</span> {user.email}</div>
               <div><span className="text-muted-foreground">Role:</span> <Badge>{context?.role ?? "GUEST"}</Badge></div>
@@ -141,7 +141,9 @@ export function NavUser({
               <div className="font-mono text-xs text-muted-foreground">Active Branch: {context?.activeBranchId ?? "All / Default"}</div>
             </div>
             <div>
-              <p className="mb-1.5 text-xs font-medium text-muted-foreground">Granted Permissions ({context?.permissions.length ?? 0})</p>
+              <p className="mb-1.5 text-xs font-medium text-muted-foreground">
+                Granted Permissions ({context?.permissions.length ?? 0})
+              </p>
               <div className="flex max-h-32 flex-wrap gap-1 overflow-y-auto">
                 {context?.permissions.map((p) => (
                   <Badge key={p} variant="outline" className="font-mono text-[10px]">{p}</Badge>
@@ -163,12 +165,14 @@ export function NavUser({
             <DialogDescription>Organization subscription & Ethiopian payment options.</DialogDescription>
           </DialogHeader>
           <div className="space-y-4 text-sm">
-            <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-4 space-y-2">
+            <div className="space-y-2 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-4">
               <div className="flex items-center justify-between">
                 <span className="font-semibold">Growth Multi-Branch Plan</span>
                 <Badge className="bg-emerald-600">ACTIVE</Badge>
               </div>
-              <div className="text-2xl font-bold">{formatEtb(4500)} <span className="text-xs font-normal text-muted-foreground">/ month</span></div>
+              <div className="text-2xl font-bold">
+                {formatEtb(4500)} <span className="text-xs font-normal text-muted-foreground">/ month</span>
+              </div>
               <p className="text-xs text-muted-foreground">
                 Includes up to 3 branches, FEFO batch engine, PO/GRN procurement, Chapa/Telebirr POS, and AI Copilot.
               </p>
