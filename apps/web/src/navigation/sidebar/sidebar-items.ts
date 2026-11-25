@@ -1,5 +1,6 @@
 import {
   Activity,
+  ArrowLeftRight,
   Building2,
   CalendarClock,
   ChartBar,
@@ -11,15 +12,18 @@ import {
   ReceiptText,
   ScanBarcode,
   Settings,
+  Stethoscope,
   Truck,
   Users,
 } from "lucide-react";
+import type { TranslationKey } from "@/lib/ethiopia";
 
 export type NavBadge = "new" | "updated" | "soon";
 
 export interface NavSubItem {
   id: string;
   title: string;
+  titleKey?: TranslationKey;
   url: string;
   icon?: LucideIcon;
   badge?: NavBadge;
@@ -30,6 +34,7 @@ export interface NavSubItem {
 interface NavItemBase {
   id: string;
   title: string;
+  titleKey?: TranslationKey;
   icon?: LucideIcon;
   badge?: NavBadge;
   disabled?: boolean;
@@ -50,6 +55,7 @@ export type NavMainItem = NavMainLinkItem | NavMainParentItem;
 export interface NavGroup {
   id: number;
   label?: string;
+  labelKey?: TranslationKey;
   items: NavMainItem[];
 }
 
@@ -57,23 +63,35 @@ export const sidebarItems: NavGroup[] = [
   {
     id: 1,
     label: "Pharmacy Operations",
+    labelKey: "grpOperations",
     items: [
       {
         id: "pharmacy-home",
         title: "Command Center",
+        titleKey: "commandCenter",
         url: "/dashboard/pharmacy",
         icon: LayoutDashboard,
       },
       {
         id: "pos-terminal",
         title: "POS Terminal",
+        titleKey: "posTerminal",
         url: "/dashboard/pos",
         icon: ScanBarcode,
         badge: "new",
       },
       {
+        id: "prescriptions",
+        title: "Doctor e-Prescriptions",
+        titleKey: "prescriptions",
+        url: "/dashboard/prescriptions",
+        icon: Stethoscope,
+        badge: "new",
+      },
+      {
         id: "sales-history",
         title: "Sales & Returns",
+        titleKey: "salesReturns",
         url: "/dashboard/sales",
         icon: ReceiptText,
       },
@@ -82,22 +100,34 @@ export const sidebarItems: NavGroup[] = [
   {
     id: 2,
     label: "Inventory & FEFO",
+    labelKey: "grpInventory",
     items: [
       {
         id: "medicine-catalog",
         title: "Medicine Catalog",
+        titleKey: "medicineCatalog",
         url: "/dashboard/catalog",
         icon: Pill,
       },
       {
         id: "batches-stock",
         title: "Batches & FEFO",
+        titleKey: "batchesFefo",
         url: "/dashboard/batches",
         icon: Package,
       },
       {
+        id: "branch-transfers",
+        title: "Branch Transfers",
+        titleKey: "transfers",
+        url: "/dashboard/transfers",
+        icon: ArrowLeftRight,
+        badge: "new",
+      },
+      {
         id: "expiry-watch",
         title: "Expiry & Recalls",
+        titleKey: "expiryWatch",
         url: "/dashboard/expiry",
         icon: CalendarClock,
       },
@@ -106,16 +136,19 @@ export const sidebarItems: NavGroup[] = [
   {
     id: 3,
     label: "Procurement",
+    labelKey: "grpProcurement",
     items: [
       {
         id: "suppliers",
         title: "Suppliers",
+        titleKey: "suppliers",
         url: "/dashboard/suppliers",
         icon: Truck,
       },
       {
         id: "purchases",
         title: "POs & Receiving (GRN)",
+        titleKey: "purchasesGrn",
         url: "/dashboard/purchases",
         icon: ClipboardList,
       },
@@ -124,34 +157,48 @@ export const sidebarItems: NavGroup[] = [
   {
     id: 4,
     label: "Compliance & Admin",
+    labelKey: "grpAdmin",
     items: [
+      {
+        id: "claims",
+        title: "CBHI & Credit Claims",
+        titleKey: "claims",
+        url: "/dashboard/claims",
+        icon: ReceiptText,
+        badge: "new",
+      },
       {
         id: "reports",
         title: "Financial & EFDA Reports",
+        titleKey: "reportsAudit",
         url: "/dashboard/reports",
         icon: ChartBar,
       },
       {
         id: "employees",
         title: "Employees & Roles",
+        titleKey: "employees",
         url: "/dashboard/employees",
         icon: Users,
       },
       {
         id: "settings",
         title: "Branches & Tax Settings",
+        titleKey: "settings",
         url: "/dashboard/settings",
         icon: Settings,
       },
       {
         id: "org-setup",
         title: "Switch / Register Pharmacy",
+        titleKey: "registerPharmacy",
         url: "/signup",
         icon: Building2,
       },
       {
         id: "system-health",
         title: "Sign In",
+        titleKey: "signIn",
         url: "/signin",
         icon: Activity,
       },

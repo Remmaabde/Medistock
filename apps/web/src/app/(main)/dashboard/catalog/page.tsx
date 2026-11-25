@@ -20,7 +20,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { apiRequest } from "@/lib/api-client";
-import { formatEtb } from "@/lib/ethiopia";
+import { formatEtb, t } from "@/lib/ethiopia";
 import { useSessionStore } from "@/stores/session-store";
 
 interface Medicine {
@@ -44,7 +44,7 @@ interface Medicine {
 }
 
 export default function MedicineCatalogPage() {
-  const accessToken = useSessionStore((s) => s.accessToken);
+  const { accessToken, locale } = useSessionStore();
   const [medicines, setMedicines] = useState<Medicine[]>([]);
   const [query, setQuery] = useState("");
   const [rxFilter, setRxFilter] = useState("ALL");
@@ -124,9 +124,9 @@ export default function MedicineCatalogPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Medicine Catalog</h1>
+          <h1 className="text-2xl font-bold tracking-tight">{t(locale, "catalogTitle")}</h1>
           <p className="text-sm text-muted-foreground">
-            Global Ethiopian baseline medicines + your tenant-isolated catalog (`catalog-service`).
+            {t(locale, "catalogSubtitle")}
           </p>
         </div>
 
@@ -134,7 +134,7 @@ export default function MedicineCatalogPage() {
           <DialogTrigger asChild>
             <Button disabled={!accessToken}>
               <Plus className="mr-2 h-4 w-4" />
-              Add Custom Medicine
+              {t(locale, "addMedicine")}
             </Button>
           </DialogTrigger>
           <DialogContent className="max-w-xl">
@@ -263,12 +263,12 @@ export default function MedicineCatalogPage() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Medicine</TableHead>
+                  <TableHead>{t(locale, "medicineCol")}</TableHead>
                   <TableHead>Form & Strength</TableHead>
                   <TableHead>Barcode</TableHead>
                   <TableHead>Class / Storage</TableHead>
                   <TableHead>Scope</TableHead>
-                  <TableHead className="text-right">Price (ETB)</TableHead>
+                  <TableHead className="text-right">{t(locale, "priceCol")}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
