@@ -19,7 +19,15 @@ interface CatalogMedicineResponse {
   brandName?: string | null;
   strength: string;
   prescriptionClass: string;
+  isControlledSubstance?: boolean;
+  scheduleClass?: string;
   sellingPriceEtb: number;
+  stripsPerBox?: number;
+  unitsPerStrip?: number;
+  allowLooseDispensing?: boolean;
+  boxPriceEtb?: number | null;
+  stripPriceEtb?: number | null;
+  unitPriceEtb?: number | null;
   taxCode: string;
 }
 
@@ -157,6 +165,19 @@ export class SalesService {
     const inventoryUrl = this.config.get<string>('INVENTORY_SERVICE_URL', 'http://localhost:3004');
 
     let taxMap = new Map<string, number>();
+    let fiscalPrinterUrl: string | null = null;
+    let orgTin: string | null = null;
+    try {
+      const orgRes = await fetch(`${tenantUrl}/api/v1/tenants/organizations/current`, {
+        headers: { Authorization: authHeader, 'x-correlation-id': correlationId },
+        signal: AbortSignal.timeout(3000),
+      });
+      if (orgRes.ok) {
+        const orgData = (await orgRes.json()) as { fiscalPrinterUrl?: string | null; tinNumber?: string | null };
+        fiscalPrinterUrl = orgData.fiscalPrinterUrl || null;
+        orgTin = orgData.tinNumber || null;
+      }
+    } catch { /* ignore */ }
     try {
       const taxRes = await fetch(`${tenantUrl}/api/v1/tenants/tax-configs`, {
         headers: { Authorization: authHeader, 'x-correlation-id': correlationId },
@@ -176,6 +197,10 @@ export class SalesService {
     const lineCatalogData: Array<{
       medicineId: string;
       quantity: number;
+      unitType: 'BOX' | 'STRIP' | 'UNIT';
+      conversionFactor: number;
+      baseQuantity: number;
+      unitPriceEtb: number;
       med: CatalogMedicineResponse;
       taxRatePercent: number;
     }> = [];
@@ -196,20 +221,57 @@ export class SalesService {
         throw new ServiceUnavailableException('Catalog Service unavailable during checkout');
       }
 
-      if (
-        (med.prescriptionClass === 'CONTROLLED_NARCOTIC' ||
-          med.prescriptionClass === 'PSYCHOTROPIC') &&
-        !dto.prescriptionRef?.trim()
-      ) {
+      const isControlled =
+        med.isControlledSubstance === true ||
+        med.scheduleClass === 'NARCOTIC' ||
+        med.scheduleClass === 'PSYCHOTROPIC' ||
+        med.prescriptionClass === 'CONTROLLED_NARCOTIC' ||
+        med.prescriptionClass === 'PSYCHOTROPIC';
+
+      if (isControlled) {
+        const missing: string[] = [];
+        if (!dto.customerName?.trim()) missing.push('patientName');
+        if (!dto.customerPhone?.trim() && !dto.patientNationalId?.trim()) {
+          missing.push('patientPhone or National ID');
+        }
+        if (!dto.prescriberName?.trim()) missing.push('prescriberName');
+        if (!dto.prescriberLicense?.trim()) missing.push('prescriberLicense');
+        if (!dto.prescriptionRef?.trim()) missing.push('prescriptionRef');
+
+        if (missing.length > 0) {
+          throw new BadRequestException(
+            `EFDA Controlled Drug Compliance: ${med.genericName} requires ${missing.join(', ')}`,
+          );
+        }
+      }
+
+      const unitType = item.unitType ?? 'UNIT';
+      const stripsPerBox = med.stripsPerBox ?? 1;
+      const unitsPerStrip = med.unitsPerStrip ?? 1;
+      if (unitType === 'UNIT' && med.allowLooseDispensing === false && unitsPerStrip > 1) {
         throw new BadRequestException(
-          `Prescription reference is mandatory for controlled medicine: ${med.genericName}`,
+          `Loose unit dispensing is disabled for ${med.genericName}; dispense by STRIP or BOX.`,
         );
       }
+
+      const conversionFactor =
+        unitType === 'BOX' ? stripsPerBox * unitsPerStrip : unitType === 'STRIP' ? unitsPerStrip : 1;
+      const baseQuantity = item.quantity * conversionFactor;
+      const unitPriceEtb =
+        unitType === 'BOX'
+          ? Number(med.boxPriceEtb ?? Number(med.sellingPriceEtb) * conversionFactor)
+          : unitType === 'STRIP'
+            ? Number(med.stripPriceEtb ?? Number(med.sellingPriceEtb) * unitsPerStrip)
+            : Number(med.unitPriceEtb ?? med.sellingPriceEtb);
 
       const taxRatePercent = taxMap.get(med.taxCode) ?? 0;
       lineCatalogData.push({
         medicineId: item.medicineId,
         quantity: item.quantity,
+        unitType,
+        conversionFactor,
+        baseQuantity,
+        unitPriceEtb,
         med,
         taxRatePercent,
       });
@@ -217,7 +279,7 @@ export class SalesService {
 
     // Calculate authoritative ETB totals
     const subtotalEtb = lineCatalogData.reduce(
-      (sum, l) => sum + Number(l.med.sellingPriceEtb) * l.quantity,
+      (sum, l) => sum + l.unitPriceEtb * l.quantity,
       0,
     );
     const discountEtb = dto.discountEtb ?? 0;
@@ -226,19 +288,43 @@ export class SalesService {
     }
 
     const taxEtb = lineCatalogData.reduce((sum, l) => {
-      const lineSub = Number(l.med.sellingPriceEtb) * l.quantity;
+      const lineSub = l.unitPriceEtb * l.quantity;
       return sum + Number(((lineSub * l.taxRatePercent) / 100).toFixed(2));
     }, 0);
     const totalEtb = Number((subtotalEtb - discountEtb + taxEtb).toFixed(2));
 
-    let changeEtb = 0;
-    if (dto.paymentMethod === 'CASH' && dto.amountTendered !== undefined) {
-      if (dto.amountTendered < totalEtb) {
+    const isInsuranceOrCredit =
+      dto.paymentMethod === 'CBHI' || dto.paymentMethod === 'CORPORATE_CREDIT';
+
+    let insurerAmountEtb = 0;
+    let patientCopayEtb = totalEtb;
+    let coveragePercent: number | null = null;
+    let claimStatus = 'NOT_APPLICABLE';
+
+    if (isInsuranceOrCredit) {
+      if (!dto.payerOrgName?.trim() || !dto.memberInsuranceId?.trim()) {
         throw new BadRequestException(
-          `Amount tendered (${dto.amountTendered} ETB) is less than total (${totalEtb} ETB)`,
+          'payerOrgName and memberInsuranceId are required for CBHI / Corporate Credit sales',
         );
       }
-      changeEtb = Number((dto.amountTendered - totalEtb).toFixed(2));
+      coveragePercent = dto.coveragePercent ?? 80;
+      insurerAmountEtb = Number(((totalEtb * coveragePercent) / 100).toFixed(2));
+      patientCopayEtb = Number((totalEtb - insurerAmountEtb).toFixed(2));
+      claimStatus = 'UNPAID';
+    }
+
+    const effectiveCopayMethod = isInsuranceOrCredit
+      ? dto.copayPaymentMethod ?? 'CASH'
+      : dto.paymentMethod;
+
+    let changeEtb = 0;
+    if (effectiveCopayMethod === 'CASH' && dto.amountTendered !== undefined) {
+      if (dto.amountTendered < patientCopayEtb) {
+        throw new BadRequestException(
+          `Amount tendered (${dto.amountTendered} ETB) is less than patient amount due (${patientCopayEtb} ETB)`,
+        );
+      }
+      changeEtb = Number((dto.amountTendered - patientCopayEtb).toFixed(2));
     }
 
     if (dto.paymentIntentTxRef) {
@@ -269,7 +355,7 @@ export class SalesService {
           branchId: dto.branchId,
           reservationRef: saleId,
           ttlSeconds: 300,
-          items: dto.items.map((i) => ({ medicineId: i.medicineId, quantity: i.quantity })),
+          items: lineCatalogData.map((l) => ({ medicineId: l.medicineId, quantity: l.baseQuantity })),
         }),
       });
       if (!resv.ok) {
@@ -283,6 +369,44 @@ export class SalesService {
     }
 
     const receiptNumber = `RCP-${new Date().getFullYear()}-${saleId.slice(0, 8).toUpperCase()}`;
+    // Optional ERCA/MoR Fiscal Printer Bridge Webhook (non-blocking if offline)
+    let fiscalReceiptNumber: string | null = null;
+    let fiscalBridgeStatus = 'NOT_CONFIGURED';
+    if (fiscalPrinterUrl) {
+      try {
+        const fRes = await fetch(fiscalPrinterUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-correlation-id': correlationId },
+          signal: AbortSignal.timeout(3000),
+          body: JSON.stringify({
+            receiptNumber,
+            tinNumber: orgTin,
+            subtotalEtb,
+            taxEtb,
+            totalEtb,
+            paymentMethod: dto.paymentMethod,
+            items: lineCatalogData.map((l) => ({
+              name: l.med.genericName,
+              qty: l.quantity,
+              unitType: l.unitType,
+              unitPriceEtb: l.unitPriceEtb,
+              taxRatePercent: l.taxRatePercent,
+            })),
+          }),
+        });
+        if (fRes.ok) {
+          const fJson = (await fRes.json()) as { fiscalReceiptNumber?: string; fsNumber?: string };
+          fiscalReceiptNumber = fJson.fiscalReceiptNumber || fJson.fsNumber || null;
+          fiscalBridgeStatus = 'FISCALIZED';
+        } else {
+          fiscalBridgeStatus = 'BRIDGE_ERROR';
+        }
+      } catch {
+        fiscalBridgeStatus = 'BRIDGE_UNREACHABLE';
+      }
+    }
+
+    
 
     // 4. Local ACID Commit (with compensating release if DB fails)
     let order;
@@ -299,6 +423,19 @@ export class SalesService {
             customerName: dto.customerName?.trim() || null,
             customerPhone: dto.customerPhone?.trim() || null,
             prescriptionRef: dto.prescriptionRef?.trim() || null,
+            patientNationalId: dto.patientNationalId?.trim() || null,
+            prescriberName: dto.prescriberName?.trim() || null,
+            prescriberLicense: dto.prescriberLicense?.trim() || null,
+            cashierEmail: user.email,
+            payerOrgName: dto.payerOrgName?.trim() || null,
+            memberInsuranceId: dto.memberInsuranceId?.trim() || null,
+            coveragePercent,
+            insurerAmountEtb,
+            patientCopayEtb,
+            copayPaymentMethod: isInsuranceOrCredit ? effectiveCopayMethod : null,
+            claimStatus,
+            fiscalReceiptNumber,
+            fiscalBridgeStatus,
             subtotalEtb,
             discountEtb,
             taxEtb,
@@ -313,7 +450,7 @@ export class SalesService {
         });
 
         for (const line of lineCatalogData) {
-          const unitPrice = Number(line.med.sellingPriceEtb);
+          const unitPrice = line.unitPriceEtb;
           const lineSub = unitPrice * line.quantity;
           const lineTax = Number(((lineSub * line.taxRatePercent) / 100).toFixed(2));
           const lineTotal = Number((lineSub + lineTax).toFixed(2));
@@ -330,9 +467,21 @@ export class SalesService {
               taxCode: line.med.taxCode,
               taxRatePercent: line.taxRatePercent,
               quantity: line.quantity,
+              unitType: line.unitType,
+              conversionFactor: line.conversionFactor,
+              baseQuantityDeducted: line.baseQuantity,
               unitPriceEtb: unitPrice,
               lineTaxEtb: lineTax,
               lineTotalEtb: lineTotal,
+              isControlledSubstance:
+                line.med.isControlledSubstance === true ||
+                line.med.scheduleClass === 'NARCOTIC' ||
+                line.med.scheduleClass === 'PSYCHOTROPIC' ||
+                line.med.prescriptionClass === 'CONTROLLED_NARCOTIC' ||
+                line.med.prescriptionClass === 'PSYCHOTROPIC',
+              scheduleClass:
+                line.med.scheduleClass ??
+                (line.med.prescriptionClass === 'CONTROLLED_NARCOTIC' ? 'NARCOTIC' : line.med.prescriptionClass === 'PSYCHOTROPIC' ? 'PSYCHOTROPIC' : 'NONE'),
             },
           });
 
@@ -367,14 +516,22 @@ export class SalesService {
               subtotalEtb,
               discountEtb,
               taxEtb,
-              totalEtb,
-              paymentMethod: dto.paymentMethod,
+              totalEtb: patientCopayEtb,
+              insurerClaimEtb: insurerAmountEtb,
+              paymentMethod: effectiveCopayMethod,
               customerName: dto.customerName?.trim() || null,
               customerPhone: dto.customerPhone?.trim() || null,
               itemCount: lineCatalogData.length,
             },
           },
         });
+
+        if (dto.prescriptionRef?.trim()) {
+          await tx.prescription.updateMany({
+            where: { tenantId: user.tenantId, rxCode: dto.prescriptionRef.trim().toUpperCase(), status: 'PENDING' },
+            data: { status: 'DISPENSED', dispensedSaleId: createdOrder.id },
+          });
+        }
 
         return tx.salesOrder.findUniqueOrThrow({
           where: { id: createdOrder.id },

@@ -125,6 +125,13 @@ export const sidebarItems: NavGroup[] = [
         badge: "new",
       },
       {
+        id: "stock-count",
+        title: "Physical Stock Count",
+        titleKey: "stockCount",
+        url: "/dashboard/stock-count",
+        icon: ClipboardList,
+      },
+      {
         id: "expiry-watch",
         title: "Expiry & Recalls",
         titleKey: "expiryWatch",

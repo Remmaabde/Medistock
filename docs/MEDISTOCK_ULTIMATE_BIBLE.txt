@@ -1,0 +1,223 @@
+================================================================================
+        MEDISTOCK — THE COMPLETE SYSTEMS ARCHITECTURE, FRONTEND TEMPLATE,
+          ETHIOPIAN PHARMACY OPERATIONS, MONETIZATION & FUTURE BIBLE
+================================================================================
+
+================================================================================
+CHAPTER 1: REAL-WORLD PHARMACY PROBLEMS MEDISTOCK SOLVES
+================================================================================
+Pharmacies across Ethiopia and emerging markets suffer from seven costly,
+dangerous operational blind spots. MediStock was engineered specifically to
+eliminate all seven at the database and distributed-systems level:
+
+  1. SELLING EXPIRED MEDICINES (Clinical Risk + EFDA Fines):
+     - Problem: Busy cashiers grab boxes off shelves without checking dates.
+     - MediStock Solution: Every stock deduction runs through a PostgreSQL query
+       filtering status = 'ACTIVE' AND expiry_date > (NOW() AT TIME ZONE
+       'Africa/Addis_Ababa')::date. Expired stock is physically un-allocatable.
+
+  2. CONCURRENT OVERSELLING AT BUSY COUNTERS:
+     - Problem: Two cashiers scan the last 3 strips of Amoxicillin at the same
+       moment; naive read-then-write code leaves -3 stock in the database.
+     - MediStock Solution: Pessimistic row-level locking (SELECT ... FOR UPDATE
+       ORDER BY expiry_date ASC, received_at ASC, id ASC) inside ACID transactions
+       plus PostgreSQL CHECK (quantity_available >= 0).
+
+  3. EXPIRY CAPITAL LOSS (FIFO vs FEFO):
+     - Problem: Wholesalers sometimes deliver a batch expiring earlier than stock
+       already in storage. FIFO sells the newest delivery last; FEFO always
+       allocates the earliest-expiring active batch first.
+
+  4. PHANTOM INVENTORY FROM UNRECEIVED PURCHASE ORDERS:
+     - Problem: Staff count Purchase Orders as available stock before trucks
+       arrive.
+     - MediStock Solution: Purchase Orders live in procurement_db and NEVER
+       touch batches. Stock increases ONLY when a Goods Received Note (GRN)
+       is verified and atomically posted via POST /batches/receive-bulk.
+
+  5. UNTRACEABLE STOCK DISAPPEARANCE & INTERNAL THEFT:
+     - Problem: Editing a "stock quantity" box hides employee shrinkage.
+     - MediStock Solution: Direct balance overwrites do not exist. Every change
+       writes an immutable ledger row in stock_movements with actorId and reason.
+
+  6. SLOW RESPONSE TO MANUFACTURER / EFDA BATCH RECALLS:
+     - Problem: Calling 5 branch managers on the phone leaves recalled drugs
+       on shelves for hours.
+     - MediStock Solution: One click on /dashboard/expiry marks all matching
+       batchNumber lots across EVERY branch of the pharmacy as RECALLED.
+
+  7. CROSS-TENANT DATA LEAKAGE IN MULTI-PHARMACY SAAS:
+     - Problem: Competing pharmacies refuse cloud software if bugs can leak
+       their prices, suppliers, or sales to competitors.
+     - MediStock Solution: 3-Layer Defense — Server-derived JWT claims + NestJS
+       Guards + PostgreSQL FORCE ROW LEVEL SECURITY using non-superuser role
+       medistock_app (NOBYPASSRLS).
+
+================================================================================
+CHAPTER 2: FRONTEND TEMPLATE & UI ARCHITECTURE DEEP DIVE
+================================================================================
+2.1 WHY WE STARTED FROM A TEMPLATE (AND HOW WE INSPECTED & CUSTOMIZED IT)
+  Template: arhamkhnz/next-shadcn-admin-dashboard (MIT License)
+  Stack inside apps/web:
+    - Next.js 16.4 (App Router + React Compiler)
+    - React 19.3 + TypeScript 6
+    - Tailwind CSS v4 (@tailwindcss/postcss + tw-animate-css)
+    - shadcn/ui primitives (Radix UI + @base-ui/react)
+    - TanStack Table v9 + Recharts v3.8 + Lucide Icons
+    - React Hook Form + Zod v4 + Zustand v5 + Sonner Toasts + Biome
+
+2.2 HOW WE STRIPPED TEMPLATE DEFAULTS INTO REAL-WORLD MEDISTOCK
+  * Removed mock branding ("Studio Admin") -> apps/web/src/config/app-config.ts
+  * Removed demo users ("Arham Khan", "Ammar Khan") -> apps/web/src/data/users.ts
+  * Replaced /(external)/page.tsx -> Real-world MediStock SaaS Showcase at "/"
+  * Redirected /dashboard and /dashboard/default -> /dashboard/pharmacy
+  * Built reusable <PasswordInput /> (Eye On/Off toggle) in components/ui/
+  * Built src/lib/api-client.ts -> Auto-attaches Bearer JWT, Idempotency-Key,
+    x-correlation-id, and transparently rotates expired tokens via /auth/refresh
+  * Built src/lib/ethiopia.ts -> ETB currency formatting, ICU Ethiopian calendar
+    (am-ET-u-ca-ethiopic in Africa/Addis_Ababa), and EN/አማርኛ dictionary
+  * Built src/components/medistock/tenant-branch-bar.tsx -> Live Organization
+    Switcher, Branch Selector, EN/አማ toggle, Dual Date badge, Auth status
+
+2.3 HOW THE PREFERENCES SYSTEM WORKS UNDER THE HOOD
+  1. preferences-config.ts defines 7 typed preferences (theme_mode, theme_preset,
+     font, content_layout, navbar_style, sidebar_variant, sidebar_collapsible).
+  2. LayoutControls (_components/header/layout-controls.tsx) calls
+     setPreference(key, value) in Zustand (preferences-store.ts).
+  3. preference-runtime.ts sets data-* HTML attributes on document.documentElement
+     (e.g., data-content-layout="centered", data-navbar-style="sticky",
+     data-theme-mode="dark") and saves client cookies for SSR consistency.
+  4. AppSidebar reads state.values.sidebar_variant & sidebar_collapsible so
+     Inset / Sidebar / Floating and Icon / OffCanvas update live.
+  5. Print Receipt Portal (#medistock-receipt-print-area via React createPortal)
+     hides body > *:not(#medistock-receipt-print-area) inside @media print,
+     guaranteeing crisp black-on-white 80mm/A4 PDFs (never blank dialog pages).
+
+================================================================================
+CHAPTER 3: MONOREPO, SHARED PACKAGES & 8 MICROSERVICES
+================================================================================
+3.1 WHY MONOREPO + INDEPENDENT CONTAINERS
+  * Code lives together in pnpm workspaces + Turborepo (turbo.json runs
+    "dependsOn": ["^build"] so packages/* compile before services/*).
+  * Runtime is 100% isolated: 8 separate NestJS processes, 8 separate
+    Dockerfiles, 8 separate logical PostgreSQL databases. If reporting-service
+    restarts, sales-service POS checkout keeps running uninterrupted.
+
+3.2 SHARED WORKSPACE PACKAGES (packages/*)
+  * @medistock/contracts     -> RBAC roles/permissions, Ethiopia constants,
+                               Zod DomainEventEnvelopeSchema, HTTP pagination
+  * @medistock/tenancy       -> AsyncLocalStorage TenantContext, UUID regex guard
+  * @medistock/observability -> x-correlation-id, idempotency-key, JSON logger
+  * @medistock/messaging     -> amqplib RabbitMQ connect, DLX/DLQ, OutboxRelayHandle
+
+3.3 ALL 8 MICROSERVICES & DATABASE OWNERSHIP
+  1. identity-service (:3001 | medistock_identity):
+     users, otp_challenges, tenant_memberships, refresh_tokens, auth_audit_logs.
+     Node scrypt passwords, SHA-256 OTPs (5-attempt lock), refresh theft check.
+  2. tenant-service (:3002 | medistock_tenant):
+     organizations, branches, tenant_tax_configs. Stores TIN, EFDA license,
+     configurable VAT/TOT/Exempt rules (NEVER hardcoded).
+  3. catalog-service (:3003 | medistock_catalog):
+     medicine_categories, medicines. Hybrid RLS: tenant_id IS NULL (Ethiopian
+     essential baseline readable by all) + private tenant medicines & pricing.
+  4. inventory-service (:3004 | medistock_inventory):
+     batches, stock_reservations, stock_movements, medicine_recalls.
+     FEFO SELECT ... FOR UPDATE locking + cross-branch instant recalls.
+  5. procurement-service (:3005 | medistock_procurement):
+     suppliers, purchase_orders, purchase_order_items, goods_receipts, grn_items.
+     Bulk atomic GRN receipt into inventory-service.
+  6. sales-service (:3006 | medistock_sales):
+     sales_orders, sale_items, sale_batch_allocations, sales_returns,
+     payment_intents, payment_webhook_routes.
+     Checkout Saga + Chapa v1 + Telebirr Fabric SHA256WithRSA gateways.
+  7. notification-service (:3007 | medistock_notification):
+     notifications, delivery_logs, processed_events.
+     RabbitMQ consumer + nodemailer SMTP + AfroMessage Ethiopian SMS.
+  8. reporting-service (:3008 | medistock_reporting):
+     daily_sales_summaries, audit_trail_entries, processed_events.
+     CQRS projections + AI Pharmacy Copilot (Ollama / OpenAI / Fallback).
+
+================================================================================
+CHAPTER 4: MULTI-TENANCY, SAGAS & EVENT RELIABILITY
+================================================================================
+4.1 POSTGRESQL ROW-LEVEL SECURITY (RLS)
+  - 01-init-databases.sh creates role medistock_migrator (schema owner) and
+    role medistock_app (NOSUPERUSER NOBYPASSRLS).
+  - Every query wraps a transaction:
+      SELECT set_config('app.current_tenant_id', '<jwt-tenant-uuid>', true);
+  - FORCE ROW LEVEL SECURITY guarantees Pharmacy A never reads Pharmacy B.
+
+4.2 POS CHECKOUT SAGA & COMPENSATING ROLLBACK
+  1. Idempotency Check (idempotency_key) -> 2. Authoritative Price/Tax lookup
+  -> 3. Controlled Rx gate -> 4. Inventory POST /stock/reserve (FEFO lock)
+  -> 5. Commit SalesOrder + OutboxEvent (if DB fails -> POST /stock/release!)
+  -> 6. Inventory POST /stock/commit -> 7. OutboxRelay -> RabbitMQ ->
+     Notification SMS + Reporting Z-Report.
+
+================================================================================
+CHAPTER 5: ETHIOPIAN REAL PAYMENTS, ROLLOUT & MONETIZATION
+================================================================================
+  * Chapa Ethiopia: Set PAYMENT_SANDBOX_MODE=false, CHAPA_SECRET_KEY, and
+    CHAPA_WEBHOOK_SECRET in services/sales-service/.env. Supports Telebirr,
+    CBE Birr, Amole, and cards with HMAC-SHA256 webhook verification.
+  * Telebirr Direct: ApplyFabricToken + SHA256WithRSA canonical preOrder +
+    RSA public key callback verification.
+  * AfroMessage SMS + SMTP Email: Configure AFROMESSAGE_API_KEY & SMTP_* in
+    notification-service/.env for live OTPs & automatic post-payment SMS.
+  * Regulatory Validation Gates (Never Assume):
+    [VERIFY] Confirm narcotic/psychotropic Rx logs & disposal rules with EFDA.
+    [VERIFY] Confirm VAT/Exempt/TOT & physical MOR fiscal register rules with CPA.
+  * SaaS Monetization (ETB):
+    Starter (2,000 ETB/mo) | Growth (5,000 ETB/mo) | Enterprise (12k-25k ETB/mo)
+    + Onboarding/Training fees (8k-20k ETB) + Hardware & SMS pack bundles.
+
+================================================================================
+CHAPTER 6: DEVOPS, CI/CD, KUBERNETES, OBSERVABILITY & DISASTER RECOVERY
+================================================================================
+  * CI/CD Tool: GitHub Actions (.github/workflows/ci-cd.yml)
+    Runs Postgres 16 test DB -> RLS & FEFO concurrency tests -> builds 9
+    multi-stage Alpine non-root Docker images -> Trivy CVE scan -> pushes to
+    ghcr.io -> SSH zero-touch deploy (infra/scripts/vps-deploy.sh) runs
+    prisma migrate deploy across all 8 DBs and checks /health.
+  * Cloud-Native Scale: Helm chart (infra/helm/medistock) with HPAs on sales &
+    inventory + ArgoCD GitOps + OpenTofu IaC.
+  * Observability: Prometheus + Loki + Tempo + OTel Collector + Grafana (:3090).
+  * Verified Backups: ./infra/scripts/backup-and-verify.sh dumps & tests
+    restoring every DB into temporary *_restore_verify databases.
+
+================================================================================
+CHAPTER 7: FUTURE ROADMAP — WHAT WE SHOULD BUILD NEXT (v2.0 - v3.0)
+================================================================================
+MediStock's decoupled APIs & RabbitMQ event bus make these high-value future
+features plug right in without rewriting existing services:
+
+  1. REACT NATIVE OFFLINE-FIRST MOBILE APP (Pharmacist & Owner App):
+     - Mobile camera barcode scanning for fast shelf stock counts & receiving.
+     - Offline SQLite POS queue when branch internet drops, syncing via our
+       existing Idempotency-Key headers once 4G returns.
+
+  2. EFDA GS1 2D DATAMATRIX PARSER:
+     - Single camera/2D-scanner scan automatically extracts GTIN + Batch # +
+       Expiry Date + Serial Number (eliminating manual typing during GRN!).
+
+  3. INTER-BRANCH STOCK TRANSFER & CENTRAL WAREHOUSE SERVICE:
+     - Head office buys in bulk from EPSS/importers and dispatches tracked
+       batch transfers between Addis Ababa and regional branches.
+
+  4. INSURANCE & CORPORATE CREDIT BILLING SERVICE (CBHI / Private Insurers):
+     - Track employee/patient insurance coverage, co-pay splits at POS, and
+       monthly corporate/clinic invoicing statements.
+
+  5. AI DEMAND FORECASTING & EXPIRY SWAP MARKETPLACE:
+     - Predict seasonal surges (e.g., malaria/flu seasons by Ethiopian region)
+       and flag slow-moving 60-day batches for branch redistribution before
+       expiry loss occurs.
+
+  6. CHRONIC PATIENT REFILL & ADHERENCE SMS REMINDERS:
+     - Automated Amharic/English SMS reminders 3 days before hypertension,
+       diabetes (Insulin), or asthma refills run out—driving repeat revenue.
+
+  7. MINISTRY OF REVENUE (MOR) FISCAL PRINTER / E-INVOICING ADAPTER:
+     - Dedicated local hardware bridge / certified e-invoicing plugin once
+       verified against the client's specific branch fiscal machine model.
+================================================================================

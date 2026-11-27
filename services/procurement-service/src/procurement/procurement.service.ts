@@ -14,6 +14,7 @@ import {
   CreateGrnDto,
   CreatePurchaseOrderDto,
   CreateSupplierDto,
+  RecordSupplierPaymentDto,
 } from './dto/procurement.dto';
 
 @Injectable()
@@ -80,6 +81,8 @@ export class ProcurementService {
       return pos.map((po) => ({
         ...po,
         totalEstimatedEtb: Number(po.totalEstimatedEtb),
+        amountPaidEtb: Number(po.amountPaidEtb),
+        balanceDueEtb: Number(po.balanceDueEtb),
         items: po.items.map((i) => ({ ...i, unitCostEtb: Number(i.unitCostEtb) })),
       }));
     });
@@ -115,6 +118,9 @@ export class ProcurementService {
             ? new Date(dto.expectedDeliveryDate)
             : null,
           totalEstimatedEtb,
+          paymentTermsDays: dto.paymentTermsDays ?? 30,
+          balanceDueEtb: totalEstimatedEtb,
+          dueDate: new Date(Date.now() + (dto.paymentTermsDays ?? 30) * 86400000),
           notes: dto.notes?.trim() || null,
           createdBy: user.sub,
           items: {
@@ -143,7 +149,74 @@ export class ProcurementService {
       return {
         ...po,
         totalEstimatedEtb: Number(po.totalEstimatedEtb),
+        amountPaidEtb: Number(po.amountPaidEtb),
+        balanceDueEtb: Number(po.balanceDueEtb),
         items: po.items.map((i) => ({ ...i, unitCostEtb: Number(i.unitCostEtb) })),
+      };
+    });
+  }
+
+  async recordPoPayment(
+    user: AuthenticatedJwtUser,
+    poId: string,
+    dto: RecordSupplierPaymentDto,
+    correlationId: string,
+  ) {
+    return this.prisma.withTenantRls(user.tenantId, async (tx) => {
+      const po = await tx.purchaseOrder.findFirst({
+        where: { id: poId, tenantId: user.tenantId },
+      });
+      if (!po) throw new NotFoundException('Purchase Order not found');
+      this.assertBranchAccess(user, po.branchId);
+
+      const currentDue = Number(po.balanceDueEtb);
+      if (dto.amountEtb > currentDue + 0.01) {
+        throw new BadRequestException(`Payment ${dto.amountEtb} ETB exceeds remaining balance due (${currentDue} ETB)`);
+      }
+
+      const nextPaid = Number((Number(po.amountPaidEtb) + dto.amountEtb).toFixed(2));
+      const nextDue = Math.max(0, Number((currentDue - dto.amountEtb).toFixed(2)));
+      const nextStatus = nextDue <= 0 ? 'PAID' : 'PARTIAL';
+
+      const payment = await tx.supplierPayment.create({
+        data: {
+          tenantId: user.tenantId,
+          purchaseOrderId: po.id,
+          amountEtb: dto.amountEtb,
+          paymentMethod: dto.paymentMethod,
+          reference: dto.reference?.trim() || null,
+          paidBy: user.sub,
+        },
+      });
+
+      const updatedPo = await tx.purchaseOrder.update({
+        where: { id: po.id },
+        data: {
+          amountPaidEtb: nextPaid,
+          balanceDueEtb: nextDue,
+          paymentStatus: nextStatus,
+        },
+      });
+
+      await tx.outboxEvent.create({
+        data: {
+          eventType: 'procurement.supplier_payment.recorded',
+          eventVersion: '1.0',
+          tenantId: user.tenantId,
+          branchId: po.branchId,
+          correlationId,
+          payload: { poId: po.id, poNumber: po.poNumber, amountEtb: dto.amountEtb, balanceDueEtb: nextDue },
+        },
+      });
+
+      return {
+        payment: { ...payment, amountEtb: Number(payment.amountEtb) },
+        purchaseOrder: {
+          ...updatedPo,
+          totalEstimatedEtb: Number(updatedPo.totalEstimatedEtb),
+          amountPaidEtb: Number(updatedPo.amountPaidEtb),
+          balanceDueEtb: Number(updatedPo.balanceDueEtb),
+        },
       };
     });
   }

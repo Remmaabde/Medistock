@@ -108,3 +108,46 @@ model OutboxEvent {
   @@index([publishedAt, occurredAt])
   @@map("outbox_events")
 }
+
+model StockTransfer {
+  id                  String    @id @default(uuid()) @db.Uuid
+  tenantId            String    @map("tenant_id") @db.Uuid
+  transferNumber      String    @map("transfer_number")
+  sourceBranchId      String    @map("source_branch_id") @db.Uuid
+  destinationBranchId String    @map("destination_branch_id") @db.Uuid
+  medicineId          String    @map("medicine_id") @db.Uuid
+  sourceBatchId       String    @map("source_batch_id") @db.Uuid
+  batchNumber         String    @map("batch_number")
+  expiryDate          DateTime  @map("expiry_date") @db.Date
+  purchasePriceEtb    Decimal   @default(0) @map("purchase_price_etb") @db.Decimal(12, 2)
+  quantity            Int
+  status              String    @default("IN_TRANSIT")
+  notes               String?
+  requestedBy         String    @map("requested_by") @db.Uuid
+  receivedBy          String?   @map("received_by") @db.Uuid
+  createdAt           DateTime  @default(now()) @map("created_at")
+  receivedAt          DateTime? @map("received_at")
+
+  @@unique([tenantId, transferNumber])
+  @@index([tenantId, status, createdAt])
+  @@map("stock_transfers")
+}
+
+model BatchDisposal {
+  id                 String   @id @default(uuid()) @db.Uuid
+  tenantId           String   @map("tenant_id") @db.Uuid
+  branchId           String   @map("branch_id") @db.Uuid
+  batchId            String   @map("batch_id") @db.Uuid
+  medicineId         String   @map("medicine_id") @db.Uuid
+  batchNumber        String   @map("batch_number")
+  quantityDisposed   Int      @map("quantity_disposed")
+  disposalMethod     String   @map("disposal_method")
+  efdaCertificateRef String?  @map("efda_certificate_ref")
+  witnessName        String   @map("witness_name")
+  notes              String?
+  disposedBy         String   @map("disposed_by") @db.Uuid
+  disposedAt         DateTime @default(now()) @map("disposed_at")
+
+  @@index([tenantId, disposedAt])
+  @@map("batch_disposals")
+}

@@ -37,6 +37,21 @@ model SalesOrder {
   @@unique([tenantId, idempotencyKey])
   @@index([tenantId, branchId, createdAt])
   @@map("sales_orders")
+  cashierEmail        String?
+  patientNationalId   String?
+  prescriberName      String?
+  prescriberLicense   String?
+  payerOrgName        String?
+  memberInsuranceId   String?
+  coveragePercent     Decimal?
+  insurerAmountEtb    Decimal  @default(0)
+  patientCopayEtb     Decimal  @default(0)
+  claimStatus         String?
+  settledAt           DateTime?
+  settlementReference String?
+  copayPaymentMethod    String?
+  fiscalReceiptNumber   String?  @map("fiscal_receipt_number")
+  fiscalBridgeStatus    String?  @default("NOT_CONFIGURED") @map("fiscal_bridge_status")
 }
 
 model SaleItem {
@@ -48,7 +63,10 @@ model SaleItem {
   strength       String
   taxCode        String  @map("tax_code")
   taxRatePercent Decimal @map("tax_rate_percent") @db.Decimal(5, 2)
-  quantity       Int
+  quantity             Int
+  unitType             String  @default("UNIT") @map("unit_type")
+  conversionFactor     Int     @default(1) @map("conversion_factor")
+  baseQuantityDeducted Int     @default(1) @map("base_quantity_deducted")
   unitPriceEtb   Decimal @map("unit_price_etb") @db.Decimal(12, 2)
   lineTaxEtb     Decimal @map("line_tax_etb") @db.Decimal(12, 2)
   lineTotalEtb   Decimal @map("line_total_etb") @db.Decimal(14, 2)
@@ -59,6 +77,8 @@ model SaleItem {
 
   @@index([salesOrderId])
   @@map("sale_items")
+  isControlledSubstance Boolean @default(false)
+  scheduleClass         String?
 }
 
 model SaleBatchAllocation {
@@ -160,4 +180,27 @@ model PaymentIntent {
 
   @@index([tenantId, status])
   @@map("payment_intents")
+}
+
+model Prescription {
+  id                 String    @id @default(uuid()) @db.Uuid
+  tenantId           String    @map("tenant_id") @db.Uuid
+  branchId           String    @map("branch_id") @db.Uuid
+  rxCode             String    @map("rx_code")
+  patientName        String    @map("patient_name")
+  patientPhone       String?   @map("patient_phone")
+  doctorName         String    @map("doctor_name")
+  doctorLicense      String?   @map("doctor_license")
+  diagnosisNotes     String?   @map("diagnosis_notes")
+  dosageInstructions String    @map("dosage_instructions")
+  refillReminderDate DateTime? @map("refill_reminder_date") @db.Date
+  status             String    @default("PENDING")
+  items              Json
+  dispensedSaleId    String?   @map("dispensed_sale_id") @db.Uuid
+  createdBy          String    @map("created_by") @db.Uuid
+  createdAt          DateTime  @default(now()) @map("created_at")
+
+  @@unique([tenantId, rxCode])
+  @@index([tenantId, branchId, createdAt])
+  @@map("prescriptions")
 }

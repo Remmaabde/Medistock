@@ -54,6 +54,18 @@ export class CatalogController {
     return this.catalogService.findByBarcode(req.user.tenantId, barcode);
   }
 
+  @Get('medicines/:id/alternatives')
+  @RequirePermissions(PERMISSIONS.CATALOG_READ)
+  findAlternatives(@Param('id', ParseUUIDPipe) id: string, @Req() req: CatalogRequest) {
+    return this.catalogService.findAlternatives(req.user.tenantId, id);
+  }
+
+  @Post('interactions/check')
+  @RequirePermissions(PERMISSIONS.CATALOG_READ)
+  checkInteractions(@Body() body: { ingredients?: string[] }) {
+    return this.catalogService.checkInteractions(body.ingredients ?? []);
+  }
+
   @Get('medicines/:id')
   @RequirePermissions(PERMISSIONS.CATALOG_READ)
   getMedicine(@Param('id', ParseUUIDPipe) id: string, @Req() req: CatalogRequest) {

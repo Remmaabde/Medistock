@@ -27,6 +27,7 @@ import {
 } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { apiRequest } from "@/lib/api-client";
+import { t } from "@/lib/ethiopia";
 import { useSessionStore } from "@/stores/session-store";
 
 interface EmployeeMembership {
@@ -52,7 +53,7 @@ const ROLES = [
 ];
 
 export default function EmployeesPage() {
-  const accessToken = useSessionStore((s) => s.accessToken);
+  const { accessToken, locale } = useSessionStore();
   const [employees, setEmployees] = useState<EmployeeMembership[]>([]);
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
@@ -128,9 +129,9 @@ export default function EmployeesPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Employees & Role Access</h1>
+          <h1 className="text-2xl font-bold tracking-tight">{t(locale, "employeesTitle")}</h1>
           <p className="text-sm text-muted-foreground">
-            Tenant-isolated staff directory backed by Identity Service & PostgreSQL RLS.
+            {t(locale, "employeesSubtitle")}
           </p>
         </div>
 
@@ -138,7 +139,7 @@ export default function EmployeesPage() {
           <DialogTrigger asChild>
             <Button disabled={!accessToken}>
               <Plus className="mr-2 h-4 w-4" />
-              Add Employee
+              {t(locale, "addEmployee")}
             </Button>
           </DialogTrigger>
           <DialogContent>
@@ -226,8 +227,8 @@ export default function EmployeesPage() {
                   <TableHead>Email</TableHead>
                   <TableHead>Role</TableHead>
                   <TableHead>Branch Scope</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="text-right">Action</TableHead>
+                  <TableHead>{t(locale, "status")}</TableHead>
+                  <TableHead className="text-right">{t(locale, "actions")}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>

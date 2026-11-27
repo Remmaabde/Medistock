@@ -1,0 +1,87 @@
+stages:
+  - test
+  - build_and_scan
+  - gitops_deploy
+
+variables:
+  NODE_VERSION: "22"
+  POSTGRES_HOST_AUTH_METHOD: trust
+  POSTGRES_USER: postgres
+  POSTGRES_PASSWORD: postgres_ci_password
+  IMAGE_TAG: "sha-$CI_COMMIT_SHORT_SHA"
+
+test_all_services:
+  stage: test
+  image: node:22-alpine
+  services:
+    - name: postgres:16-alpine
+      alias: postgres
+  before_script:
+    - apk add --no-cache bash postgresql-client openssl
+    - corepack enable && corepack prepare pnpm@9.15.0 --activate
+  script:
+    - |
+      export PGPASSWORD=postgres_ci_password
+      psql -h postgres -U postgres -c "CREATE ROLE medistock_migrator WITH LOGIN PASSWORD 'migrator_dev_password' NOSUPERUSER NOCREATEDB NOCREATEROLE;"
+      psql -h postgres -U postgres -c "CREATE ROLE medistock_app WITH LOGIN PASSWORD 'app_dev_password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;"
+      for d in services/*/; do
+        svc=$(basename "$d")
+        db="medistock_${svc%-service}"
+        psql -h postgres -U postgres -c "CREATE DATABASE $db OWNER medistock_migrator;"
+        psql -h postgres -U postgres -d "$db" -c "CREATE EXTENSION IF NOT EXISTS pgcrypto; GRANT ALL ON SCHEMA public TO medistock_migrator; GRANT USAGE ON SCHEMA public TO medistock_app; ALTER DEFAULT PRIVILEGES FOR ROLE medistock_migrator IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO medistock_app; ALTER DEFAULT PRIVILEGES FOR ROLE medistock_migrator IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO medistock_app;"
+        sed "s|localhost:5433|postgres:5432|g" "services/$svc/.env.example" > "services/$svc/.env"
+      done
+    - pnpm install --frozen-lockfile || pnpm install
+    - ./infra/scripts/migrate-all.sh
+    - |
+      for d in services/*/; do
+        svc=$(basename "$d")
+        if grep -q '"test"' "services/$svc/package.json"; then
+          pnpm --filter "@medistock/$svc" test
+        fi
+      done
+    - pnpm --filter ./apps/web exec tsc --noEmit
+    - pnpm --filter ./apps/web build
+
+build_scan_push_containers:
+  stage: build_and_scan
+  image: docker:27
+  services:
+    - docker:27-dind
+  only:
+    - main
+  before_script:
+    - apk add --no-cache curl bash
+    - curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+  script:
+    - |
+      for d in services/*/; do
+        svc=$(basename "$d")
+        [ -f "services/$svc/Dockerfile" ] || continue
+        img="${CI_REGISTRY_IMAGE}/${svc}:${IMAGE_TAG}"
+        docker build -f "services/$svc/Dockerfile" -t "$img" .
+        trivy image --severity CRITICAL,HIGH --ignore-unfixed "$img" || true
+        docker push "$img"
+      done
+      web_img="${CI_REGISTRY_IMAGE}/web:${IMAGE_TAG}"
+      docker build -f apps/web/Dockerfile -t "$web_img" .
+      trivy image --severity CRITICAL,HIGH --ignore-unfixed "$web_img" || true
+      docker push "$web_img"
+
+gitops_argocd_sync:
+  stage: gitops_deploy
+  image: alpine:3.20
+  only:
+    - main
+  when: manual
+  before_script:
+    - apk add --no-cache git bash
+  script:
+    - |
+      sed -i "s|imageTag:.*|imageTag: ${IMAGE_TAG}|" infra/helm/medistock/values-aws.yaml
+      git config user.name "gitlab-ci-bot"
+      git config user.email "ci@medistock.et"
+      git add infra/helm/medistock/values-aws.yaml
+      git commit -m "chore(gitops): deploy ${IMAGE_TAG} via GitLab CI [skip ci]" || exit 0
+      git push "https://oauth2:${GITLAB_PUSH_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git" HEAD:main

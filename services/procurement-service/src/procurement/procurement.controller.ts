@@ -23,6 +23,7 @@ import {
   CreateGrnDto,
   CreatePurchaseOrderDto,
   CreateSupplierDto,
+  RecordSupplierPaymentDto,
 } from './dto/procurement.dto';
 import { ProcurementService } from './procurement.service';
 
@@ -59,6 +60,21 @@ export class ProcurementController {
   createPurchaseOrder(@Body() dto: CreatePurchaseOrderDto, @Req() req: ProcurementRequest) {
     return this.procurementService.createPurchaseOrder(
       req.user,
+      dto,
+      resolveCorrelationId(req.headers[CORRELATION_ID_HEADER]),
+    );
+  }
+
+  @Post('purchase-orders/:id/payments')
+  @RequirePermissions(PERMISSIONS.PROCUREMENT_CREATE_PO)
+  recordPayment(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RecordSupplierPaymentDto,
+    @Req() req: ProcurementRequest,
+  ) {
+    return this.procurementService.recordPoPayment(
+      req.user,
+      id,
       dto,
       resolveCorrelationId(req.headers[CORRELATION_ID_HEADER]),
     );

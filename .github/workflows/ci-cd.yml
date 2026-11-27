@@ -1,4 +1,4 @@
-name: MediStock CI/CD Pipeline
+name: MediStock End-to-End CI/CD & GitOps
 
 on:
   push:
@@ -6,13 +6,33 @@ on:
   pull_request:
     branches: [main]
 
-env:
-  REGISTRY: ghcr.io
-  IMAGE_PREFIX: remmaabde/medistock
-
 jobs:
+  discover-services:
+    name: 1. Auto-Discover Services & Lowercase Registry
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix_json: ${{ steps.scan.outputs.matrix_json }}
+      ghcr_prefix: ${{ steps.scan.outputs.ghcr_prefix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: scan
+        run: |
+          OWNER_LOWER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          echo "ghcr_prefix=ghcr.io/${OWNER_LOWER}/medistock" >> "$GITHUB_OUTPUT"
+
+          TARGETS='[{"name":"web","dockerfile":"apps/web/Dockerfile"}'
+          for d in services/*/; do
+            svc=$(basename "$d")
+            if [ -f "services/$svc/Dockerfile" ]; then
+              TARGETS="${TARGETS},{\"name\":\"${svc}\",\"dockerfile\":\"services/${svc}/Dockerfile\"}"
+            fi
+          done
+          TARGETS="${TARGETS}]"
+          echo "matrix_json=${TARGETS}" >> "$GITHUB_OUTPUT"
+
   test-and-typecheck:
-    name: Build, RLS & Concurrency Tests
+    name: 2. DB Migrations, RLS & Concurrency Tests, Web Build
+    needs: discover-services
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -31,108 +51,86 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-
       - uses: pnpm/action-setup@v4
         with:
           version: 9.15.0
-
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
 
-      - name: Initialize 8 logical databases & NOBYPASSRLS roles
+      - name: Initialize logical databases & NOBYPASSRLS roles
         run: |
-          export POSTGRES_USER=postgres
-          export POSTGRES_DB=postgres
-          export MIGRATOR_DB_PASSWORD=migrator_dev_password
-          export APP_DB_PASSWORD=app_dev_password
           export PGPASSWORD=postgres_ci_password
           psql -h 127.0.0.1 -p 5433 -U postgres -c "CREATE ROLE medistock_migrator WITH LOGIN PASSWORD 'migrator_dev_password' NOSUPERUSER NOCREATEDB NOCREATEROLE;"
           psql -h 127.0.0.1 -p 5433 -U postgres -c "CREATE ROLE medistock_app WITH LOGIN PASSWORD 'app_dev_password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;"
-          for db in medistock_identity medistock_tenant medistock_catalog medistock_inventory medistock_procurement medistock_sales medistock_notification medistock_reporting; do
+          for d in services/*/; do
+            svc=$(basename "$d")
+            db="medistock_${svc%-service}"
             psql -h 127.0.0.1 -p 5433 -U postgres -c "CREATE DATABASE $db OWNER medistock_migrator;"
             psql -h 127.0.0.1 -p 5433 -U postgres -d "$db" -c "CREATE EXTENSION IF NOT EXISTS pgcrypto; GRANT ALL ON SCHEMA public TO medistock_migrator; GRANT USAGE ON SCHEMA public TO medistock_app; ALTER DEFAULT PRIVILEGES FOR ROLE medistock_migrator IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO medistock_app; ALTER DEFAULT PRIVILEGES FOR ROLE medistock_migrator IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO medistock_app;"
           done
 
-      - name: Install dependencies & build shared packages
+      - name: Migrate & Build all services + Web
         run: |
           pnpm install --frozen-lockfile || pnpm install
-          pnpm build:packages
-
-      - name: Migrate & build all 8 services
-        run: |
-          for svc in identity-service tenant-service catalog-service inventory-service procurement-service sales-service notification-service reporting-service; do
-            cp "services/$svc/.env.example" "services/$svc/.env"
-            pnpm --filter "@medistock/$svc" prisma:generate
-            pnpm --filter "@medistock/$svc" prisma:migrate
-            pnpm --filter "@medistock/$svc" build
-          done
-
-      - name: Run Cross-Tenant RLS & FEFO Concurrency Tests
-        run: |
-          pnpm --filter @medistock/tenant-service test
-          pnpm --filter @medistock/inventory-service test
-          pnpm --filter @medistock/procurement-service test
-
-      - name: Typecheck & build Next.js Web
-        run: |
+          ./infra/scripts/migrate-all.sh
           pnpm --filter ./apps/web exec tsc --noEmit
           pnpm --filter ./apps/web build
 
+      - name: Run Automated Isolation & Concurrency Tests
+        run: |
+          for d in services/*/; do
+            svc=$(basename "$d")
+            if grep -q '"test"' "services/$svc/package.json"; then
+              pnpm --filter "@medistock/$svc" test
+            fi
+          done
+
   build-and-scan-containers:
-    name: Build & Trivy Scan Containers
-    needs: test-and-typecheck
+    name: 3. Docker Build, Trivy CVE Scan & Push (${{ matrix.target.name }})
+    needs: [discover-services, test-and-typecheck]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: write
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
-        target:
-          - { name: identity-service, dockerfile: services/identity-service/Dockerfile }
-          - { name: tenant-service, dockerfile: services/tenant-service/Dockerfile }
-          - { name: catalog-service, dockerfile: services/catalog-service/Dockerfile }
-          - { name: inventory-service, dockerfile: services/inventory-service/Dockerfile }
-          - { name: procurement-service, dockerfile: services/procurement-service/Dockerfile }
-          - { name: sales-service, dockerfile: services/sales-service/Dockerfile }
-          - { name: notification-service, dockerfile: services/notification-service/Dockerfile }
-          - { name: reporting-service, dockerfile: services/reporting-service/Dockerfile }
-          - { name: web, dockerfile: apps/web/Dockerfile }
+        target: ${{ fromJson(needs.discover-services.outputs.matrix_json) }}
 
     steps:
       - uses: actions/checkout@v4
-
       - uses: docker/setup-buildx-action@v3
 
       - uses: docker/login-action@v3
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
-          registry: ${{ env.REGISTRY }}
+          registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build container image
+      - name: Build Docker Image
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ${{ matrix.target.dockerfile }}
           load: true
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-${{ matrix.target.name }}:sha-${{ github.sha }}
+          tags: ${{ needs.discover-services.outputs.ghcr_prefix }}-${{ matrix.target.name }}:sha-${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Run Trivy vulnerability scan
-        uses: aquasecurity/trivy-action@v0.36.0
+      - name: Trivy Container Security Scan
+        uses: aquasecurity/trivy-action@0.29.0
         with:
-          image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-${{ matrix.target.name }}:sha-${{ github.sha }}
+          image-ref: ${{ needs.discover-services.outputs.ghcr_prefix }}-${{ matrix.target.name }}:sha-${{ github.sha }}
           format: table
           exit-code: "0"
           ignore-unfixed: true
           severity: CRITICAL,HIGH
 
-      - name: Push image to GHCR on main
+      - name: Push to GHCR
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: docker/build-push-action@v6
         with:
@@ -140,16 +138,34 @@ jobs:
           file: ${{ matrix.target.dockerfile }}
           push: true
           tags: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-${{ matrix.target.name }}:sha-${{ github.sha }}
-            ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-${{ matrix.target.name }}:latest
+            ${{ needs.discover-services.outputs.ghcr_prefix }}-${{ matrix.target.name }}:sha-${{ github.sha }}
+            ${{ needs.discover-services.outputs.ghcr_prefix }}-${{ matrix.target.name }}:latest
 
-  deploy-production:
-    name: Zero-Touch VPS Deploy
-    needs: build-and-scan-containers
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AUTO_DEPLOY_ENABLED == 'true'
+      - name: Configure AWS ECR (if AWS_DEPLOY_ENABLED=true)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AWS_DEPLOY_ENABLED == 'true'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'eu-central-1' }}
+
+      - id: ecr
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AWS_DEPLOY_ENABLED == 'true'
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Push to AWS ECR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AWS_DEPLOY_ENABLED == 'true'
+        run: |
+          ECR_REG="${{ steps.ecr.outputs.registry }}"
+          docker tag "${{ needs.discover-services.outputs.ghcr_prefix }}-${{ matrix.target.name }}:sha-${{ github.sha }}" "${ECR_REG}/medistock-${{ matrix.target.name }}:sha-${{ github.sha }}"
+          docker push "${ECR_REG}/medistock-${{ matrix.target.name }}:sha-${{ github.sha }}"
+
+  deploy-vps:
+    name: 4A. Zero-Touch VPS Deploy (Non-AWS)
+    needs: [discover-services, build-and-scan-containers]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.VPS_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-24.04
     steps:
-      - name: Deploy via SSH to Production VPS
+      - name: Deploy via SSH to Ubuntu VPS
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.VPS_HOST }}
@@ -157,5 +173,23 @@ jobs:
           key: ${{ secrets.VPS_SSH_KEY }}
           script: |
             export IMAGE_TAG="sha-${{ github.sha }}"
-            export IMAGE_PREFIX="${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}"
+            export IMAGE_PREFIX="${{ needs.discover-services.outputs.ghcr_prefix }}"
             /opt/medistock/infra/scripts/vps-deploy.sh
+
+  gitops-argocd-bump:
+    name: 4B. ArgoCD GitOps Sync (AWS EKS)
+    needs: build-and-scan-containers
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AWS_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bump imageTag in values-aws.yaml for ArgoCD
+        run: |
+          sed -i "s|imageTag:.*|imageTag: sha-${{ github.sha }}|" infra/helm/medistock/values-aws.yaml
+          git config user.name "medistock-ci-bot"
+          git config user.email "ci@medistock.et"
+          git add infra/helm/medistock/values-aws.yaml
+          git commit -m "chore(gitops): deploy sha-${{ github.sha }} [skip ci]" || exit 0
+          git push

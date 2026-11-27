@@ -6,7 +6,7 @@ import { AuthenticatedJwtUser } from '../auth/jwt-auth.guard';
 
 export class AskAiDto {
   @IsString()
-  @MinLength(3)
+  @MinLength(1)
   @MaxLength(500)
   question!: string;
 
@@ -15,11 +15,28 @@ export class AskAiDto {
   locale?: 'en' | 'am';
 }
 
+interface BatchRecord {
+  medicineId: string;
+  batchNumber: string;
+  expiryDate: string;
+  quantityAvailable: number;
+  purchasePriceEtb: number;
+  status: string;
+}
+
 interface ExpiryPayload {
-  expired?: Array<{ batchNumber: string; quantityAvailable: number; expiryDate: string }>;
-  critical30Days?: Array<{ batchNumber: string; quantityAvailable: number; expiryDate: string }>;
-  warning90Days?: Array<{ batchNumber: string; quantityAvailable: number; expiryDate: string }>;
-  quarantinedOrRecalled?: Array<{ batchNumber: string; status: string }>;
+  expired?: BatchRecord[];
+  critical30Days?: BatchRecord[];
+  warning90Days?: BatchRecord[];
+  quarantinedOrRecalled?: BatchRecord[];
+}
+
+interface CatalogMed {
+  id: string;
+  genericName: string;
+  strength: string;
+  reorderLevel: number;
+  sellingPriceEtb: number;
 }
 
 @Injectable()
@@ -37,7 +54,6 @@ export class AiAssistantService {
   ) {
     const locale = dto.locale ?? 'en';
 
-    // 1. Gather strictly tenant-isolated operational metrics
     const summaries = await this.prisma.withTenantRls(user.tenantId, (tx) =>
       tx.dailySalesSummary.findMany({
         where: { tenantId: user.tenantId },
@@ -49,34 +65,96 @@ export class AiAssistantService {
     const salesMetrics = summaries.reduce(
       (acc, s) => ({
         orders: acc.orders + s.orderCount,
+        grossSalesEtb: acc.grossSalesEtb + Number(s.grossSalesEtb),
         netSalesEtb: acc.netSalesEtb + Number(s.netSalesEtb),
         taxEtb: acc.taxEtb + Number(s.taxEtb),
         cashEtb: acc.cashEtb + Number(s.cashTotalEtb),
         telebirrEtb: acc.telebirrEtb + Number(s.telebirrEtb),
+        otherDigitalEtb: acc.otherDigitalEtb + Number(s.otherDigitalEtb),
         refundsEtb: acc.refundsEtb + Number(s.refundTotalEtb),
       }),
-      { orders: 0, netSalesEtb: 0, taxEtb: 0, cashEtb: 0, telebirrEtb: 0, refundsEtb: 0 },
+      {
+        orders: 0,
+        grossSalesEtb: 0,
+        netSalesEtb: 0,
+        taxEtb: 0,
+        cashEtb: 0,
+        telebirrEtb: 0,
+        otherDigitalEtb: 0,
+        refundsEtb: 0,
+      },
     );
 
     const invUrl = this.config.get<string>('INVENTORY_SERVICE_URL', 'http://localhost:3004');
+    const catUrl = this.config.get<string>('CATALOG_SERVICE_URL', 'http://localhost:3003');
+
     let expiry: ExpiryPayload = {};
+    let batches: BatchRecord[] = [];
+    let catalog: CatalogMed[] = [];
+
     try {
-      const res = await fetch(`${invUrl}/api/v1/inventory/expiry-dashboard`, {
-        headers: { Authorization: authHeader, 'x-correlation-id': correlationId },
-        signal: AbortSignal.timeout(3000),
-      });
-      if (res.ok) expiry = (await res.json()) as ExpiryPayload;
+      const [expRes, batchRes, catRes] = await Promise.all([
+        fetch(`${invUrl}/api/v1/inventory/expiry-dashboard`, {
+          headers: { Authorization: authHeader, 'x-correlation-id': correlationId },
+          signal: AbortSignal.timeout(3000),
+        }),
+        fetch(`${invUrl}/api/v1/inventory/batches`, {
+          headers: { Authorization: authHeader, 'x-correlation-id': correlationId },
+          signal: AbortSignal.timeout(3000),
+        }),
+        fetch(`${catUrl}/api/v1/catalog/medicines?limit=100`, {
+          headers: { Authorization: authHeader, 'x-correlation-id': correlationId },
+          signal: AbortSignal.timeout(3000),
+        }),
+      ]);
+      if (expRes.ok) expiry = (await expRes.json()) as ExpiryPayload;
+      if (batchRes.ok) batches = (await batchRes.json()) as BatchRecord[];
+      if (catRes.ok) catalog = ((await catRes.json()) as { data: CatalogMed[] }).data ?? [];
     } catch {
-      // graceful fallback if inventory is busy
+      // graceful fallback
     }
+
+    const medMap = new Map(catalog.map((m) => [m.id, m]));
+    const stockByMed = new Map<string, number>();
+    for (const b of batches) {
+      if (b.status === 'ACTIVE') {
+        stockByMed.set(b.medicineId, (stockByMed.get(b.medicineId) ?? 0) + b.quantityAvailable);
+      }
+    }
+
+    const lowStockMeds = catalog
+      .map((m) => ({
+        name: `${m.genericName} ${m.strength}`,
+        currentQty: stockByMed.get(m.id) ?? 0,
+        reorderLevel: m.reorderLevel,
+      }))
+      .filter((x) => x.currentQty <= x.reorderLevel)
+      .slice(0, 8);
+
+    const calcRiskValue = (list?: BatchRecord[]) =>
+      (list ?? []).reduce((sum, b) => sum + b.quantityAvailable * Number(b.purchasePriceEtb || 0), 0);
 
     const contextSnapshot = {
       salesLast14Days: salesMetrics,
+      avgOrderValueEtb:
+        salesMetrics.orders > 0
+          ? Number((salesMetrics.netSalesEtb / salesMetrics.orders).toFixed(2))
+          : 0,
       expiredBatchCount: expiry.expired?.length ?? 0,
+      expiredLossEtb: calcRiskValue(expiry.expired),
       expiringWithin30DaysCount: expiry.critical30Days?.length ?? 0,
+      critical30RiskEtb: calcRiskValue(expiry.critical30Days),
       expiringWithin90DaysCount: expiry.warning90Days?.length ?? 0,
+      warning90RiskEtb: calcRiskValue(expiry.warning90Days),
       quarantinedOrRecalledCount: expiry.quarantinedOrRecalled?.length ?? 0,
-      criticalBatchesSample: (expiry.critical30Days ?? []).slice(0, 5),
+      criticalBatchesDetailed: (expiry.critical30Days ?? []).slice(0, 5).map((b) => ({
+        medicine: medMap.get(b.medicineId)?.genericName ?? b.batchNumber,
+        batchNumber: b.batchNumber,
+        qty: b.quantityAvailable,
+        expiryDate: b.expiryDate,
+        atRiskEtb: b.quantityAvailable * Number(b.purchasePriceEtb || 0),
+      })),
+      lowStockMedicines: lowStockMeds,
     };
 
     const provider = this.config.get<string>('AI_PROVIDER', 'fallback');
@@ -85,10 +163,11 @@ export class AiAssistantService {
     const model = this.config.get<string>('AI_MODEL', 'llama3.2');
 
     const systemPrompt = [
-      'You are MediStock Pharmacy AI Assistant for Ethiopian pharmacies.',
-      'Use ONLY the verified JSON metrics provided. Never invent stock numbers or give clinical prescriptions.',
-      locale === 'am' ? 'Respond clearly in Amharic (አማርኛ).' : 'Respond concisely in English with ETB amounts.',
-      `Tenant Operational Snapshot: ${JSON.stringify(contextSnapshot)}`,
+      'You are MediStock Pharmacy AI Copilot for Ethiopian pharmacies.',
+      'Answer the user question directly and conversationally first; only give a full multi-section report if asked.',
+      'Use ONLY the verified tenant JSON below for numbers. Never fabricate stock or prescribe drugs.',
+      locale === 'am' ? 'Respond in clear Amharic (አማርኛ).' : 'Respond in clear English.',
+      `Verified Tenant Snapshot: ${JSON.stringify(contextSnapshot)}`,
     ].join(' ');
 
     if (provider === 'ollama' && apiUrl) {
@@ -113,7 +192,7 @@ export class AiAssistantService {
           }
         }
       } catch {
-        // fall through to deterministic engine
+        // fall through
       }
     }
 
@@ -135,28 +214,49 @@ export class AiAssistantService {
           }),
         });
         if (res.ok) {
-          const data = (await res.json()) as {
-            choices?: Array<{ message?: { content?: string } }>;
-          };
+          const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
           const content = data.choices?.[0]?.message?.content;
-          if (content) {
-            return { provider: `llm:${model}`, answer: content, metrics: contextSnapshot };
-          }
+          if (content) return { provider: `llm:${model}`, answer: content, metrics: contextSnapshot };
         }
       } catch {
         // fall through
       }
     }
 
-    // Built-in Deterministic Pharmacy Intelligence (Zero API Key Required)
+    if (provider === 'gemini' && apiKey) {
+      try {
+        const geminiModel = model || 'gemini-2.0-flash';
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: AbortSignal.timeout(15000),
+            body: JSON.stringify({
+              contents: [{ role: 'user', parts: [{ text: `${systemPrompt}\n\nUser: ${dto.question}` }] }],
+            }),
+          },
+        );
+        if (res.ok) {
+          const data = (await res.json()) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          };
+          const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (text) return { provider: `gemini:${geminiModel}`, answer: text, metrics: contextSnapshot };
+        }
+      } catch {
+        // fall through
+      }
+    }
+
     return {
-      provider: 'medistock-deterministic-engine',
-      answer: this.buildDeterministicAnswer(dto.question, locale, contextSnapshot),
+      provider: 'medistock-intent-copilot',
+      answer: this.routeIntentAnswer(dto.question, locale, contextSnapshot),
       metrics: contextSnapshot,
     };
   }
 
-  private buildDeterministicAnswer(
+  private routeIntentAnswer(
     question: string,
     locale: 'en' | 'am',
     ctx: {
@@ -166,44 +266,167 @@ export class AiAssistantService {
         taxEtb: number;
         cashEtb: number;
         telebirrEtb: number;
+        otherDigitalEtb: number;
         refundsEtb: number;
       };
+      avgOrderValueEtb: number;
       expiredBatchCount: number;
+      expiredLossEtb: number;
       expiringWithin30DaysCount: number;
+      critical30RiskEtb: number;
       expiringWithin90DaysCount: number;
+      warning90RiskEtb: number;
       quarantinedOrRecalledCount: number;
+      criticalBatchesDetailed: Array<{
+        medicine: string;
+        batchNumber: string;
+        qty: number;
+        expiryDate: string;
+        atRiskEtb: number;
+      }>;
+      lowStockMedicines: Array<{ name: string; currentQty: number; reorderLevel: number }>;
     },
   ): string {
-    const q = question.toLowerCase();
+    const q = question.trim().toLowerCase();
     const s = ctx.salesLast14Days;
+    const digitalTotal = s.telebirrEtb + s.otherDigitalEtb;
+    const digitalShare = s.netSalesEtb > 0 ? ((digitalTotal / s.netSalesEtb) * 100).toFixed(1) : '0.0';
 
+    // 1. Conversational Greetings
+    if (/^(hi|hey|hello|helo|yo|selam|salam|good morning|good afternoon|ሰላም|ታዲያስ)/.test(q)) {
+      if (locale === 'am') {
+        return [
+          `ሰላም! እኔ የሜዲስቶክ AI የፋርማሲ አማካሪ ነኝ።`,
+          `ባለፉት 14 ቀናት ፋርማሲዎ ETB ${s.netSalesEtb.toFixed(2)} (${s.orders} ደረሰኞች) ሽጧል።`,
+          ``,
+          `እነዚህን መጠየቅ ይችላሉ፡`,
+          `• "የቴሌብር እና የጥሬ ገንዘብ ሽያጭ አሳየኝ"`,
+          `• "በ30 ቀን ውስጥ የሚያልቁ መድኃኒቶች የትኞቹ ናቸው?"`,
+          `• "መታዘዝ ያለባቸው መድኃኒቶች ምንድን ናቸው?"`,
+          `• "ሙሉ ሪፖርት ስጠኝ"`,
+        ].join('\n');
+      }
+      return [
+        `Hey there! I'm your MediStock Pharmacy Copilot.`,
+        `Quick live pulse: your pharmacy has recorded ETB ${s.netSalesEtb.toFixed(2)} across ${s.orders} sale(s) in the last 14 days, with ${ctx.expiringWithin30DaysCount} batch(es) expiring within 30 days.`,
+        ``,
+        `Try asking me something specific:`,
+        `• "Break down our Cash vs Telebirr revenue and tax"`,
+        `• "Which batches are expiring soon and how much ETB is at risk?"`,
+        `• "What low-stock medicines should we reorder from suppliers?"`,
+        `• "Give me a full executive pharmacy brief"`,
+      ].join('\n');
+    }
+
+    // 2. Full Report / Executive Brief
+    if (/(full|brief|summary|overview|everything|report|all|ሙሉ|ማጠቃለያ)/.test(q)) {
+      return this.buildFullReport(locale, ctx, digitalShare);
+    }
+
+    // 3. Revenue / Sales / Cash / Telebirr / Tax
+    if (/(revenue|sale|cash|telebirr|chapa|tax|vat|money|profit|payment|refund|ሽያጭ|ገንዘብ|ቴሌብር|ታክስ)/.test(q)) {
+      if (locale === 'am') {
+        return [
+          `የፋይናንስ እና የክፍያ ዝርዝር (ያለፉት 14 ቀናት):`,
+          `• ጠቅላላ የተጣራ ሽያጭ: ETB ${s.netSalesEtb.toFixed(2)} (${s.orders} ደረሰኞች)`,
+          `• አማካይ የአንድ ደረሰኝ ዋጋ: ETB ${ctx.avgOrderValueEtb.toFixed(2)}`,
+          `• ጥሬ ገንዘብ (Cash): ETB ${s.cashEtb.toFixed(2)}`,
+          `• ቴሌብር (Telebirr): ETB ${s.telebirrEtb.toFixed(2)} | ሌላ ዲጂታል: ETB ${s.otherDigitalEtb.toFixed(2)} (${digitalShare}%)`,
+          `• የተሰበሰበ ታክስ: ETB ${s.taxEtb.toFixed(2)} | ተመላሽ: ETB ${s.refundsEtb.toFixed(2)}`,
+        ].join('\n');
+      }
+      return [
+        `Financial & Payment Mix Breakdown (Last 14 Days):`,
+        `• Net Sales: ETB ${s.netSalesEtb.toFixed(2)} across ${s.orders} receipt(s) (Avg Basket: ETB ${ctx.avgOrderValueEtb.toFixed(2)})`,
+        `• Cash: ETB ${s.cashEtb.toFixed(2)} | Telebirr: ETB ${s.telebirrEtb.toFixed(2)} | Other Digital: ETB ${s.otherDigitalEtb.toFixed(2)}`,
+        `• Digital Payment Adoption: ${digitalShare}%`,
+        `• Tax Collected: ETB ${s.taxEtb.toFixed(2)} | Refunds Issued: ETB ${s.refundsEtb.toFixed(2)}`,
+      ].join('\n');
+    }
+
+    // 4. Expiry / Recall / Capital at Risk
+    if (/(expir|batch|recall|quarantine|loss|risk|waste|መጠቀሚያ|ባች|እግድ)/.test(q)) {
+      const critLines =
+        ctx.criticalBatchesDetailed.length > 0
+          ? ctx.criticalBatchesDetailed
+              .map((b) => `  - ${b.medicine} (${b.batchNumber}): ${b.qty} units exp ${b.expiryDate.slice(0, 10)} (ETB ${b.atRiskEtb.toFixed(2)})`)
+              .join('\n')
+          : '  - No batches expiring in the next 30 days.';
+      return [
+        `Expiry & Recall Risk Breakdown:`,
+        `• Expired (Blocked from POS): ${ctx.expiredBatchCount} batch(es) — Cost value: ETB ${ctx.expiredLossEtb.toFixed(2)}`,
+        `• Critical <= 30 Days: ${ctx.expiringWithin30DaysCount} batch(es) — ETB ${ctx.critical30RiskEtb.toFixed(2)} at risk`,
+        `• Warning 31–90 Days: ${ctx.expiringWithin90DaysCount} batch(es) — ETB ${ctx.warning90RiskEtb.toFixed(2)}`,
+        `• Quarantined / Recalled: ${ctx.quarantinedOrRecalledCount} batch(es)`,
+        critLines,
+      ].join('\n');
+    }
+
+    // 5. Reorder / Low Stock / Purchase
+    if (/(reorder|low|stock|order|buy|supplier|epss|shortage|ክምችት|ግዥ|እጥረት)/.test(q)) {
+      const lowLines =
+        ctx.lowStockMedicines.length > 0
+          ? ctx.lowStockMedicines
+              .map((m) => `  - ${m.name}: ${m.currentQty} base unit(s) left (Threshold: ${m.reorderLevel})`)
+              .join('\n')
+          : '  - All monitored medicines are currently above reorder thresholds.';
+      return [
+        `Low-Stock & Reorder Recommendations:`,
+        lowLines,
+        ``,
+        `Next Step: Open /dashboard/purchases -> "New Purchase Order" to request these from your suppliers.`,
+      ].join('\n');
+    }
+
+    // 6. General / Open-Ended Question Fallback
+    return [
+      `You asked: "${question}"`,
+      ``,
+      `Right now I'm running in local deterministic rule mode (AI_PROVIDER=fallback), which handles live pharmacy numbers, sales splits, expiry risk, and reorder alerts—not open-ended general chat.`,
+      `To enable full natural-language AI conversation:`,
+      `• Free Local Private LLM: Install Ollama + set AI_PROVIDER=ollama in services/reporting-service/.env`,
+      `• Cloud LLM: Set AI_PROVIDER=gemini (or openai_compatible) + AI_API_KEY in services/reporting-service/.env`,
+      ``,
+      `Meanwhile, ask me about "Telebirr vs Cash sales", "expiring batches", "what to reorder", or "full report"!`,
+    ].join('\n');
+  }
+
+  private buildFullReport(
+    locale: 'en' | 'am',
+    ctx: {
+      salesLast14Days: {
+        orders: number;
+        netSalesEtb: number;
+        taxEtb: number;
+        cashEtb: number;
+        telebirrEtb: number;
+        otherDigitalEtb: number;
+        refundsEtb: number;
+      };
+      avgOrderValueEtb: number;
+      expiredBatchCount: number;
+      expiredLossEtb: number;
+      expiringWithin30DaysCount: number;
+      critical30RiskEtb: number;
+      expiringWithin90DaysCount: number;
+      warning90RiskEtb: number;
+      quarantinedOrRecalledCount: number;
+      lowStockMedicines: Array<{ name: string; currentQty: number; reorderLevel: number }>;
+    },
+    digitalShare: string,
+  ): string {
+    const s = ctx.salesLast14Days;
     if (locale === 'am') {
       return [
-        `የፋርማሲ ማጠቃለያ (ያለፉት 14 ቀናት):`,
-        `• ጠቅላላ ሽያጭ: ETB ${s.netSalesEtb.toFixed(2)} (${s.orders} ደረሰኞች) | በጥሬ ገንዘብ: ETB ${s.cashEtb.toFixed(2)} | በቴሌብር: ETB ${s.telebirrEtb.toFixed(2)}`,
-        `• የተሰበሰበ ታክስ: ETB ${s.taxEtb.toFixed(2)} | ተመላሽ: ETB ${s.refundsEtb.toFixed(2)}`,
-        `• የመጠቀሚያ ጊዜ ማስጠንቀቂያ: ${ctx.expiredBatchCount} ጊዜያቸው ያለፈባቸው ባቾች (በPOS ታግደዋል)፣ ${ctx.expiringWithin30DaysCount} በ30 ቀን ውስጥ የሚያልቁ፣ ${ctx.expiringWithin90DaysCount} በ90 ቀን ውስጥ የሚያልቁ።`,
-        `ምክር: በ30 ቀን ውስጥ የሚያልቁ መድኃኒቶችን FEFO ቅደም ተከተል በመጠቀም ወይም ወደ ሌላ ቅርንጫፍ በማዛወር ኪሳራን ይቀንሱ።`,
+        `1) ሽያጭ እና ክፍያ (14 ቀናት): ETB ${s.netSalesEtb.toFixed(2)} (${s.orders} ደረሰኞች) | ጥሬ ገንዘብ: ETB ${s.cashEtb.toFixed(2)} | ቴሌብር: ETB ${s.telebirrEtb.toFixed(2)} (${digitalShare}% ዲጂታል)`,
+        `2) የመጠቀሚያ ጊዜ: ${ctx.expiredBatchCount} ጊዜያቸው ያለፈባቸው፣ ${ctx.expiringWithin30DaysCount} በ30 ቀን የሚያልቁ (ETB ${ctx.critical30RiskEtb.toFixed(2)})`,
+        `3) አነስተኛ ክምችት ያላቸው መድኃኒቶች: ${ctx.lowStockMedicines.length} ዓይነቶች`,
       ].join('\n');
     }
-
-    if (q.includes('expir') || q.includes('recall') || q.includes('risk') || q.includes('loss')) {
-      return [
-        `Expiry & Recall Risk Brief:`,
-        `- Expired batches (automatically blocked at POS): ${ctx.expiredBatchCount}`,
-        `- Critical (<= 30 days): ${ctx.expiringWithin30DaysCount} batch(es)`,
-        `- Warning (31-90 days): ${ctx.expiringWithin90DaysCount} batch(es)`,
-        `- Quarantined / Recalled: ${ctx.quarantinedOrRecalledCount} batch(es)`,
-        `Action: Prioritize dispensing <=30-day batches via FEFO or coordinate supplier return/branch transfer before expiry.`,
-      ].join('\n');
-    }
-
     return [
-      `MediStock Operational Brief (Last 14 Days):`,
-      `- Net Revenue: ETB ${s.netSalesEtb.toFixed(2)} across ${s.orders} order(s) (Cash: ETB ${s.cashEtb.toFixed(2)}, Telebirr: ETB ${s.telebirrEtb.toFixed(2)})`,
-      `- Tax Collected: ETB ${s.taxEtb.toFixed(2)} | Refunds: ETB ${s.refundsEtb.toFixed(2)}`,
-      `- Stock Risk: ${ctx.expiredBatchCount} expired (blocked), ${ctx.expiringWithin30DaysCount} critical <=30d, ${ctx.quarantinedOrRecalledCount} quarantined/recalled.`,
-      `Tip: Connect local Ollama or Groq/OpenAI in reporting-service/.env (AI_PROVIDER) for natural-language forecasting.`,
+      `1. FINANCIAL SUMMARY (14d): Net ETB ${s.netSalesEtb.toFixed(2)} (${s.orders} receipts, avg ETB ${ctx.avgOrderValueEtb.toFixed(2)}) | Cash ETB ${s.cashEtb.toFixed(2)} | Telebirr ETB ${s.telebirrEtb.toFixed(2)} (${digitalShare}% digital)`,
+      `2. EXPIRY RISK: ${ctx.expiredBatchCount} expired (ETB ${ctx.expiredLossEtb.toFixed(2)}), ${ctx.expiringWithin30DaysCount} <=30d (ETB ${ctx.critical30RiskEtb.toFixed(2)}), ${ctx.expiringWithin90DaysCount} <=90d`,
+      `3. REORDER WATCH: ${ctx.lowStockMedicines.length} catalog item(s) at or below reorder threshold.`,
     ].join('\n');
   }
 }

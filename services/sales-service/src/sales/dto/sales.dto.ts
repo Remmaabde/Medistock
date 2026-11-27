@@ -9,6 +9,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Max,
   Min,
   MinLength,
   ValidateNested,
@@ -25,6 +26,11 @@ export class CheckoutLineDto {
   @IsInt()
   @Min(1)
   quantity!: number;
+
+  @ApiPropertyOptional({ enum: ["BOX", "STRIP", "UNIT"], default: "UNIT" })
+  @IsOptional()
+  @IsIn(["BOX", "STRIP", "UNIT"])
+  unitType?: "BOX" | "STRIP" | "UNIT";
 }
 
 export class CheckoutDto {
@@ -81,6 +87,44 @@ export class CheckoutDto {
   @IsOptional()
   @IsString()
   prescriptionRef?: string;
+
+  @ApiPropertyOptional({ description: 'Fayda / Kebele / National ID for controlled substances' })
+  @IsOptional()
+  @IsString()
+  patientNationalId?: string;
+
+  @ApiPropertyOptional({ description: 'Mandatory for controlled substances' })
+  @IsOptional()
+  @IsString()
+  prescriberName?: string;
+
+  @ApiPropertyOptional({ description: 'Mandatory for controlled substances' })
+  @IsOptional()
+  @IsString()
+  prescriberLicense?: string;
+
+  @ApiPropertyOptional({ description: 'CBHI Woreda / Corporate insurer name' })
+  @IsOptional()
+  @IsString()
+  payerOrgName?: string;
+
+  @ApiPropertyOptional({ description: 'Member insurance / CBHI card ID' })
+  @IsOptional()
+  @IsString()
+  memberInsuranceId?: string;
+
+  @ApiPropertyOptional({ example: 80 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  coveragePercent?: number;
+
+  @ApiPropertyOptional({ enum: ['CASH', 'TELEBIRR', 'CBE_BIRR', 'BANK_TRANSFER', 'CARD'], default: 'CASH' })
+  @IsOptional()
+  @IsIn(['CASH', 'TELEBIRR', 'CBE_BIRR', 'BANK_TRANSFER', 'CARD'])
+  copayPaymentMethod?: string;
 }
 
 export class ReturnLineDto {

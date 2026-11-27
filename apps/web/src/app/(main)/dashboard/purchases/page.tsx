@@ -21,7 +21,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { apiRequest } from "@/lib/api-client";
-import { formatDateByMode, formatEtb } from "@/lib/ethiopia";
+import { formatDateByMode, formatEtb, t } from "@/lib/ethiopia";
 import { useSessionStore } from "@/stores/session-store";
 
 interface SupplierOption {
@@ -40,6 +40,9 @@ interface MedicineOption {
   genericName: string;
   brandName?: string | null;
   strength: string;
+  sellingPriceEtb?: number;
+  stripPriceEtb?: number | null;
+  tenantId?: string | null;
 }
 
 interface PurchaseOrder {
@@ -49,6 +52,10 @@ interface PurchaseOrder {
   poNumber: string;
   status: string;
   totalEstimatedEtb: number;
+  amountPaidEtb?: number;
+  balanceDueEtb?: number;
+  dueDate?: string | null;
+  paymentStatus?: string;
   createdAt: string;
   supplier: { name: string };
   items: Array<{
@@ -117,6 +124,10 @@ export default function PurchasesPage() {
   const [grnNotes, setGrnNotes] = useState("");
   const [grnLines, setGrnLines] = useState<GrnDraftLine[]>([emptyGrnLine()]);
   const [postingGrn, setPostingGrn] = useState(false);
+  const [payPo, setPayPo] = useState<PurchaseOrder | null>(null);
+  const [payAmount, setPayAmount] = useState("");
+  const [payMethod, setPayMethod] = useState("BANK_TRANSFER");
+  const [payRef, setPayRef] = useState("");
 
   const loadAll = useCallback(async () => {
     if (!accessToken) return;
@@ -208,6 +219,28 @@ export default function PurchasesPage() {
     }
   }
 
+  async function handleRecordPoPayment(e: React.FormEvent) {
+    e.preventDefault();
+    if (!payPo) return;
+    try {
+      await apiRequest(`/api/v1/procurement/purchase-orders/${payPo.id}/payments`, {
+        method: "POST",
+        body: JSON.stringify({
+          amountEtb: Number(payAmount),
+          paymentMethod: payMethod,
+          reference: payRef || undefined,
+        }),
+      });
+      toast.success("Supplier installment recorded");
+      setPayPo(null);
+      setPayAmount("");
+      setPayRef("");
+      await loadAll();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Payment recording failed");
+    }
+  }
+
   async function handleSendPo(id: string) {
     try {
       await apiRequest(`/api/v1/procurement/purchase-orders/${id}/send`, { method: "POST" });
@@ -267,9 +300,9 @@ export default function PurchasesPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Purchase Orders & Goods Receiving (GRN)</h1>
+          <h1 className="text-2xl font-bold tracking-tight">{t(locale, "purchasesTitle")}</h1>
           <p className="text-sm text-muted-foreground">
-            POs never increase stock; confirming a GRN atomically posts batches to Inventory Service.
+            {t(locale, "purchasesSubtitle")}
           </p>
         </div>
 
@@ -277,7 +310,7 @@ export default function PurchasesPage() {
           <Dialog open={poOpen} onOpenChange={setPoOpen}>
             <DialogTrigger asChild>
               <Button variant="outline" disabled={!accessToken}>
-                <Plus className="mr-2 h-4 w-4" /> New Purchase Order
+                <Plus className="mr-2 h-4 w-4" /> {t(locale, "newPo")}
               </Button>
             </DialogTrigger>
             <DialogContent className="sm:max-w-lg">
@@ -338,7 +371,7 @@ export default function PurchasesPage() {
           <Dialog open={grnOpen} onOpenChange={setGrnOpen}>
             <DialogTrigger asChild>
               <Button disabled={!accessToken}>
-                <ClipboardCheck className="mr-2 h-4 w-4" /> Receive Goods (GRN)
+                <ClipboardCheck className="mr-2 h-4 w-4" /> {t(locale, "receiveGrn")}
               </Button>
             </DialogTrigger>
             <DialogContent className="max-h-[92vh] w-[95vw] max-w-5xl overflow-y-auto p-6 sm:max-w-5xl">
@@ -423,10 +456,23 @@ export default function PurchasesPage() {
                       return (
                         <div key={line.key} className="space-y-3 rounded-xl border bg-card p-4 shadow-xs">
                           <div className="flex items-center justify-between border-b pb-2">
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <Badge variant="secondary">Batch Line #{index + 1}</Badge>
                               <span className="text-xs text-muted-foreground">Subtotal:</span>
                               <span className="text-sm font-semibold text-emerald-600">{formatEtb(lineTotal)}</span>
+                              {(() => {
+                                const med = medicines.find((m) => m.id === line.medicineId);
+                                const retail = Number(med?.stripPriceEtb ?? med?.sellingPriceEtb ?? 0);
+                                const cost = Number(line.unitCostEtb) || 0;
+                                if (!med || retail <= 0 || cost <= 0) return null;
+                                const marginPct = ((retail - cost) / retail) * 100;
+                                if (marginPct >= 15) return null;
+                                return (
+                                  <Badge variant="destructive" className="text-[11px]">
+                                    Margin Guard: {marginPct <= 0 ? "COST >= RETAIL!" : `${marginPct.toFixed(1)}% (<15%)`} (Retail {formatEtb(retail)})
+                                  </Badge>
+                                );
+                              })()}
                             </div>
                             {grnLines.length > 1 && (
                               <Button
@@ -558,7 +604,8 @@ export default function PurchasesPage() {
                     <TableHead>Supplier</TableHead>
                     <TableHead>Date</TableHead>
                     <TableHead>Status</TableHead>
-                    <TableHead className="text-right">Est. Total</TableHead>
+                    <TableHead className="text-right">Total / Paid</TableHead>
+                    <TableHead className="text-right">Balance Due</TableHead>
                     <TableHead className="text-right">Action</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -569,8 +616,20 @@ export default function PurchasesPage() {
                       <TableCell className="font-medium">{po.supplier.name}</TableCell>
                       <TableCell className="text-xs">{formatDateByMode(po.createdAt, calendarMode, locale)}</TableCell>
                       <TableCell><Badge variant="outline">{po.status}</Badge></TableCell>
-                      <TableCell className="text-right">{formatEtb(po.totalEstimatedEtb)}</TableCell>
+                      <TableCell className="text-right text-xs">
+                        <div>{formatEtb(po.totalEstimatedEtb)}</div>
+                        <div className="text-muted-foreground">Paid: {formatEtb(po.amountPaidEtb ?? 0)}</div>
+                      </TableCell>
+                      <TableCell className="text-right text-xs font-semibold">
+                        <div>{formatEtb(po.balanceDueEtb ?? po.totalEstimatedEtb)}</div>
+                        <Badge variant="outline" className="text-[10px]">{po.paymentStatus ?? "UNPAID"}</Badge>
+                      </TableCell>
                       <TableCell className="text-right">
+                        {(po.balanceDueEtb ?? po.totalEstimatedEtb) > 0 && (
+                          <Button size="sm" variant="outline" className="mr-1" onClick={() => { setPayPo(po); setPayAmount(String(po.balanceDueEtb ?? po.totalEstimatedEtb)); }}>
+                            Pay Supplier
+                          </Button>
+                        )}
                         {po.status === "DRAFT" && (
                           <Button size="sm" variant="ghost" onClick={() => handleSendPo(po.id)}>
                             <Send className="mr-1 h-3.5 w-3.5" /> Send
@@ -616,6 +675,39 @@ export default function PurchasesPage() {
           </Card>
         </TabsContent>
       </Tabs>
+      <Dialog open={!!payPo} onOpenChange={(v) => !v && setPayPo(null)}>
+        <DialogContent className="sm:max-w-md">
+          <form onSubmit={handleRecordPoPayment}>
+            <DialogHeader>
+              <DialogTitle>Record Supplier Payment ({payPo?.poNumber})</DialogTitle>
+              <DialogDescription>Balance Due: {formatEtb(payPo?.balanceDueEtb ?? 0)}</DialogDescription>
+            </DialogHeader>
+            <div className="grid gap-3 py-4">
+              <div className="space-y-1.5">
+                <Label>Installment Amount (ETB) *</Label>
+                <Input type="number" step="0.01" min="0.01" required value={payAmount} onChange={(e) => setPayAmount(e.target.value)} />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Payment Method</Label>
+                <Select value={payMethod} onValueChange={(v) => v && setPayMethod(v)}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="BANK_TRANSFER">Bank Transfer</SelectItem>
+                    <SelectItem value="CBE_BIRR">CBE Birr</SelectItem>
+                    <SelectItem value="CASH">Cash</SelectItem>
+                    <SelectItem value="CHEQUE">Cheque</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Bank TT / Receipt Ref</Label>
+                <Input value={payRef} onChange={(e) => setPayRef(e.target.value)} placeholder="CBE-TT-2026..." />
+              </div>
+            </div>
+            <DialogFooter><Button type="submit">Record Payment</Button></DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

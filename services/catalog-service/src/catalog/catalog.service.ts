@@ -79,6 +79,9 @@ export class CatalogService {
         data: items.map((m) => ({
           ...m,
           sellingPriceEtb: Number(m.sellingPriceEtb),
+          boxPriceEtb: m.boxPriceEtb ? Number(m.boxPriceEtb) : null,
+          stripPriceEtb: m.stripPriceEtb ? Number(m.stripPriceEtb) : null,
+          unitPriceEtb: m.unitPriceEtb ? Number(m.unitPriceEtb) : Number(m.sellingPriceEtb),
           scope: m.tenantId ? 'ORGANIZATION' : 'GLOBAL_BASELINE',
         })),
         meta: {
@@ -105,6 +108,9 @@ export class CatalogService {
       return {
         ...item,
         sellingPriceEtb: Number(item.sellingPriceEtb),
+        boxPriceEtb: item.boxPriceEtb ? Number(item.boxPriceEtb) : null,
+        stripPriceEtb: item.stripPriceEtb ? Number(item.stripPriceEtb) : null,
+        unitPriceEtb: item.unitPriceEtb ? Number(item.unitPriceEtb) : Number(item.sellingPriceEtb),
         scope: item.tenantId ? 'ORGANIZATION' : 'GLOBAL_BASELINE',
       };
     });
@@ -120,6 +126,9 @@ export class CatalogService {
       return {
         ...item,
         sellingPriceEtb: Number(item.sellingPriceEtb),
+        boxPriceEtb: item.boxPriceEtb ? Number(item.boxPriceEtb) : null,
+        stripPriceEtb: item.stripPriceEtb ? Number(item.stripPriceEtb) : null,
+        unitPriceEtb: item.unitPriceEtb ? Number(item.unitPriceEtb) : Number(item.sellingPriceEtb),
         scope: item.tenantId ? 'ORGANIZATION' : 'GLOBAL_BASELINE',
       };
     });
@@ -150,11 +159,19 @@ export class CatalogService {
           manufacturer: dto.manufacturer?.trim() || null,
           barcode,
           prescriptionClass: dto.prescriptionClass ?? 'PRESCRIPTION_ONLY',
+          isControlledSubstance: dto.isControlledSubstance ?? (dto.scheduleClass === 'NARCOTIC' || dto.scheduleClass === 'PSYCHOTROPIC' || dto.prescriptionClass === 'CONTROLLED_NARCOTIC' || dto.prescriptionClass === 'PSYCHOTROPIC'),
+          scheduleClass: dto.scheduleClass ?? (dto.prescriptionClass === 'CONTROLLED_NARCOTIC' ? 'NARCOTIC' : dto.prescriptionClass === 'PSYCHOTROPIC' ? 'PSYCHOTROPIC' : 'NONE'),
           storageCondition: dto.storageCondition ?? 'ROOM_TEMP_15_25',
           efdaRegistrationRef: dto.efdaRegistrationRef?.trim() || null,
           baseUnit: dto.baseUnit?.trim() || 'Tablet',
           packUnit: dto.packUnit?.trim() || null,
-          unitsPerPack: dto.unitsPerPack ?? 1,
+          unitsPerPack: dto.unitsPerPack ?? (dto.stripsPerBox ?? 1) * (dto.unitsPerStrip ?? 1),
+          stripsPerBox: dto.stripsPerBox ?? 1,
+          unitsPerStrip: dto.unitsPerStrip ?? 1,
+          allowLooseDispensing: dto.allowLooseDispensing ?? true,
+          boxPriceEtb: dto.boxPriceEtb ?? null,
+          stripPriceEtb: dto.stripPriceEtb ?? null,
+          unitPriceEtb: dto.unitPriceEtb ?? dto.sellingPriceEtb,
           sellingPriceEtb: dto.sellingPriceEtb,
           taxCode: dto.taxCode?.trim() || 'EXEMPT_0',
           reorderLevel: dto.reorderLevel ?? 10,
@@ -180,8 +197,49 @@ export class CatalogService {
       return {
         ...created,
         sellingPriceEtb: Number(created.sellingPriceEtb),
+        boxPriceEtb: created.boxPriceEtb ? Number(created.boxPriceEtb) : null,
+        stripPriceEtb: created.stripPriceEtb ? Number(created.stripPriceEtb) : null,
+        unitPriceEtb: created.unitPriceEtb ? Number(created.unitPriceEtb) : Number(created.sellingPriceEtb),
         scope: 'ORGANIZATION',
       };
+    });
+  }
+
+
+  async findAlternatives(tenantId: string, medicineId: string) {
+    return this.prisma.withTenantRls(tenantId, async (tx) => {
+      const target = await tx.medicine.findFirst({ where: { id: medicineId } });
+      if (!target) throw new NotFoundException('Medicine not found');
+
+      const alts = await tx.medicine.findMany({
+        where: {
+          id: { not: target.id },
+          isActive: true,
+          genericName: { equals: target.genericName, mode: 'insensitive' },
+          strength: { equals: target.strength, mode: 'insensitive' },
+          dosageForm: target.dosageForm,
+        },
+        orderBy: { sellingPriceEtb: 'asc' },
+      });
+
+      return alts.map((m) => ({
+        ...m,
+        sellingPriceEtb: Number(m.sellingPriceEtb),
+        boxPriceEtb: m.boxPriceEtb ? Number(m.boxPriceEtb) : null,
+        stripPriceEtb: m.stripPriceEtb ? Number(m.stripPriceEtb) : null,
+        unitPriceEtb: m.unitPriceEtb ? Number(m.unitPriceEtb) : Number(m.sellingPriceEtb),
+      }));
+    });
+  }
+
+  async checkInteractions(ingredients: string[]) {
+    const clean = ingredients.map((i) => i.trim().toLowerCase()).filter(Boolean);
+    if (clean.length < 2) return [];
+    const rules = await this.prisma.drugInteraction.findMany();
+    return rules.filter((rule) => {
+      const a = rule.ingredientA.toLowerCase();
+      const b = rule.ingredientB.toLowerCase();
+      return clean.some((x) => x.includes(a)) && clean.some((y) => y.includes(b));
     });
   }
 

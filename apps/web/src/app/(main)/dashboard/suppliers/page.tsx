@@ -20,6 +20,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { apiRequest } from "@/lib/api-client";
+import { t } from "@/lib/ethiopia";
 import { useSessionStore } from "@/stores/session-store";
 
 interface Supplier {
@@ -36,7 +37,7 @@ interface Supplier {
 }
 
 export default function SuppliersPage() {
-  const accessToken = useSessionStore((s) => s.accessToken);
+  const { accessToken, locale } = useSessionStore();
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [open, setOpen] = useState(false);
 
@@ -96,16 +97,16 @@ export default function SuppliersPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Pharmaceutical Suppliers</h1>
+          <h1 className="text-2xl font-bold tracking-tight">{t(locale, "suppliersTitle")}</h1>
           <p className="text-sm text-muted-foreground">
-            Manage Ethiopian pharmaceutical importers, EPSS hubs, and wholesalers.
+            {t(locale, "suppliersSubtitle")}
           </p>
         </div>
 
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild>
             <Button disabled={!accessToken}>
-              <Plus className="mr-2 h-4 w-4" /> Add Supplier
+              <Plus className="mr-2 h-4 w-4" /> {t(locale, "addSupplier")}
             </Button>
           </DialogTrigger>
           <DialogContent className="max-w-lg">

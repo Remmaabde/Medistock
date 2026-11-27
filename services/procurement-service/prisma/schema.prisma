@@ -41,6 +41,11 @@ model PurchaseOrder {
   status               String    @default("DRAFT")
   expectedDeliveryDate DateTime? @map("expected_delivery_date") @db.Date
   totalEstimatedEtb    Decimal   @default(0) @map("total_estimated_etb") @db.Decimal(14, 2)
+  paymentTermsDays     Int       @default(30) @map("payment_terms_days")
+  amountPaidEtb        Decimal   @default(0) @map("amount_paid_etb") @db.Decimal(14, 2)
+  balanceDueEtb        Decimal   @default(0) @map("balance_due_etb") @db.Decimal(14, 2)
+  dueDate              DateTime? @map("due_date") @db.Date
+  paymentStatus        String    @default("UNPAID") @map("payment_status")
   notes                String?
   createdBy            String    @map("created_by") @db.Uuid
   createdAt            DateTime  @default(now()) @map("created_at")
@@ -48,7 +53,8 @@ model PurchaseOrder {
 
   supplier      Supplier            @relation(fields: [supplierId], references: [id])
   items         PurchaseOrderItem[]
-  goodsReceipts GoodsReceipt[]
+  goodsReceipts    GoodsReceipt[]
+  supplierPayments SupplierPayment[]
 
   @@unique([tenantId, poNumber])
   @@index([tenantId, branchId])
@@ -125,4 +131,20 @@ model OutboxEvent {
 
   @@index([publishedAt, occurredAt])
   @@map("outbox_events")
+}
+
+model SupplierPayment {
+  id              String   @id @default(uuid()) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  purchaseOrderId String   @map("purchase_order_id") @db.Uuid
+  amountEtb       Decimal  @map("amount_etb") @db.Decimal(14, 2)
+  paymentMethod   String   @map("payment_method")
+  reference       String?
+  paidBy          String   @map("paid_by") @db.Uuid
+  paidAt          DateTime @default(now()) @map("paid_at")
+
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+
+  @@index([purchaseOrderId, paidAt])
+  @@map("supplier_payments")
 }

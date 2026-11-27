@@ -20,7 +20,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { apiRequest } from "@/lib/api-client";
-import { formatDateByMode, formatEtb } from "@/lib/ethiopia";
+import { formatDateByMode, formatEtb, t } from "@/lib/ethiopia";
 import { useSessionStore } from "@/stores/session-store";
 
 interface BatchItem {
@@ -177,9 +177,9 @@ export default function BatchesPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Batches & FEFO Stock</h1>
+          <h1 className="text-2xl font-bold tracking-tight">{t(locale, "batchesTitle")}</h1>
           <p className="text-sm text-muted-foreground">
-            Ordered by earliest expiry date first (FEFO). Every change writes an immutable ledger entry.
+            {t(locale, "batchesSubtitle")}
           </p>
         </div>
 
@@ -200,7 +200,7 @@ export default function BatchesPage() {
           <Dialog open={receiveOpen} onOpenChange={setReceiveOpen}>
             <DialogTrigger asChild>
               <Button disabled={!accessToken}>
-                <Plus className="mr-2 h-4 w-4" /> Receive Opening Batch
+                <Plus className="mr-2 h-4 w-4" /> {t(locale, "receiveOpeningBatch")}
               </Button>
             </DialogTrigger>
             <DialogContent>
@@ -270,14 +270,14 @@ export default function BatchesPage() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Medicine</TableHead>
-                  <TableHead>Batch #</TableHead>
-                  <TableHead>Expiry Date</TableHead>
+                  <TableHead>{t(locale, "medicineCol")}</TableHead>
+                  <TableHead>{t(locale, "batchCol")}</TableHead>
+                  <TableHead>{t(locale, "expiryCol")}</TableHead>
                   <TableHead className="text-right">Available</TableHead>
                   <TableHead className="text-right">Reserved / Dmg</TableHead>
                   <TableHead className="text-right">Unit Cost</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="text-right">Actions</TableHead>
+                  <TableHead>{t(locale, "status")}</TableHead>
+                  <TableHead className="text-right">{t(locale, "actions")}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>

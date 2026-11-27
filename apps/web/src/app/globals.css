@@ -303,3 +303,24 @@ html:has([data-landing-page]) {
     -webkit-print-color-adjust: exact;
   }
 }
+
+/* MediStock Deterministic Layout Preferences */
+html[data-navbar-style="sticky"] .medistock-dashboard-header {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+}
+
+html[data-navbar-style="scroll"] .medistock-dashboard-header {
+  position: static;
+}
+
+html[data-content-layout="centered"] .medistock-dashboard-inset {
+  margin-left: auto;
+  margin-right: auto;
+  max-width: 80rem;
+}
+
+html[data-content-layout="full-width"] .medistock-dashboard-inset {
+  max-width: 100%;
+}

@@ -5,24 +5,19 @@ echo "=== Infrastructure Containers ==="
 docker compose --env-file .env -f infra/docker-compose.yml ps
 
 echo ""
-echo "=== Microservice & Gateway Health Probes ==="
-ENDPOINTS=(
-  "http://localhost:8080/health|nginx-gateway"
-  "http://localhost:3001/health|identity-service"
-  "http://localhost:3002/health|tenant-service"
-  "http://localhost:3003/health|catalog-service"
-  "http://localhost:3004/health|inventory-service"
-  "http://localhost:3005/health|procurement-service"
-  "http://localhost:3006/health|sales-service"
-  "http://localhost:3007/health|notification-service"
-  "http://localhost:3008/health|reporting-service"
-)
+echo "=== Auto-Discovered Microservice Health Probes ==="
+curl -fsS http://localhost:8080/health >/dev/null 2>&1 \
+  && echo "[OK]   nginx-gateway (http://localhost:8080/health)" \
+  || echo "[DOWN] nginx-gateway (http://localhost:8080/health)"
 
-for entry in "${ENDPOINTS[@]}"; do
-  IFS='|' read -r url name <<< "$entry"
+for dir in services/*/; do
+  svc="$(basename "$dir")"
+  port="$(grep -E '^PORT=' "${dir}.env" 2>/dev/null | cut -d= -f2 || true)"
+  [ -z "$port" ] && continue
+  url="http://localhost:${port}/health"
   if curl -fsS "$url" >/dev/null 2>&1; then
-    echo "[OK]   $name ($url)"
+    echo "[OK]   $svc ($url)"
   else
-    echo "[DOWN] $name ($url)"
+    echo "[DOWN] $svc ($url)"
   fi
 done

@@ -102,6 +102,13 @@ export class CreatePurchaseOrderDto {
   @IsString()
   notes?: string;
 
+  @ApiPropertyOptional({ enum: [0, 15, 30, 60], default: 30 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  paymentTermsDays?: number;
+
   @ApiProperty({ type: [CreatePurchaseOrderItemDto] })
   @IsArray()
   @ArrayMinSize(1)
@@ -166,10 +173,34 @@ export class CreateGrnDto {
   @IsString()
   notes?: string;
 
+  @ApiPropertyOptional({ enum: [0, 15, 30, 60], default: 30 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  paymentTermsDays?: number;
+
   @ApiProperty({ type: [CreateGrnItemDto] })
   @IsArray()
   @ArrayMinSize(1)
   @ValidateNested({ each: true })
   @Type(() => CreateGrnItemDto)
   items!: CreateGrnItemDto[];
+}
+
+export class RecordSupplierPaymentDto {
+  @ApiProperty({ example: 5000 })
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0.01)
+  amountEtb!: number;
+
+  @ApiProperty({ enum: ['CASH', 'BANK_TRANSFER', 'CBE_BIRR', 'TELEBIRR', 'CHEQUE'] })
+  @IsIn(['CASH', 'BANK_TRANSFER', 'CBE_BIRR', 'TELEBIRR', 'CHEQUE'])
+  paymentMethod!: string;
+
+  @ApiPropertyOptional({ example: 'CBE-TT-88412' })
+  @IsOptional()
+  @IsString()
+  reference?: string;
 }

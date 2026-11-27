@@ -12,7 +12,7 @@ import {
   Min,
   MinLength,
 } from 'class-validator';
-import { PRESCRIPTION_CLASSES } from '@medistock/contracts';
+import { PRESCRIPTION_CLASSES, SCHEDULE_CLASSES } from '@medistock/contracts';
 
 export const DOSAGE_FORMS = [
   'CAPSULE',
@@ -112,6 +112,16 @@ export class CreateMedicineDto {
   @IsIn(PRESCRIPTION_CLASSES)
   prescriptionClass?: string;
 
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  isControlledSubstance?: boolean;
+
+  @ApiPropertyOptional({ enum: SCHEDULE_CLASSES, default: 'NONE' })
+  @IsOptional()
+  @IsIn(SCHEDULE_CLASSES)
+  scheduleClass?: string;
+
   @ApiPropertyOptional({ enum: STORAGE_CONDITIONS, default: 'ROOM_TEMP_15_25' })
   @IsOptional()
   @IsIn(STORAGE_CONDITIONS)
@@ -138,6 +148,46 @@ export class CreateMedicineDto {
   @IsInt()
   @Min(1)
   unitsPerPack?: number;
+
+  @ApiPropertyOptional({ default: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  stripsPerBox?: number;
+
+  @ApiPropertyOptional({ default: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  unitsPerStrip?: number;
+
+  @ApiPropertyOptional({ default: true })
+  @IsOptional()
+  @IsBoolean()
+  allowLooseDispensing?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  boxPriceEtb?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  stripPriceEtb?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  unitPriceEtb?: number;
 
   @ApiProperty({ example: 280.5 })
   @Type(() => Number)

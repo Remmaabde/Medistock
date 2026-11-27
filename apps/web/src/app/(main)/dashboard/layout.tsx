@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { cookies } from "next/headers";
 import { AppSidebar } from "@/app/(main)/dashboard/_components/sidebar/app-sidebar";
+import { AuthGate } from "@/components/medistock/auth-gate";
 import { TenantBranchBar } from "@/components/medistock/tenant-branch-bar";
 import { Separator } from "@/components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
@@ -23,14 +24,14 @@ export default async function Layout({ children }: Readonly<{ children: ReactNod
       <AppSidebar variant={variant} collapsible={collapsible} />
       <SidebarInset
         className={cn(
-          "[html[data-content-layout=centered]_&]:mx-auto! [html[data-content-layout=centered]_&]:max-w-screen-2xl!",
+          "medistock-dashboard-inset overflow-x-clip",
           "max-[113rem]:peer-data-[variant=inset]:mr-2! min-[101rem]:peer-data-[variant=inset]:peer-data-[state=collapsed]:mr-2!",
         )}
       >
         <header
           className={cn(
-            "flex min-h-12 shrink-0 items-center gap-2 border-b py-1.5 transition-[width,height] ease-linear",
-            "sticky top-0 z-50 overflow-hidden rounded-t-[inherit] bg-background/80 backdrop-blur-md",
+            "medistock-dashboard-header flex min-h-12 shrink-0 items-center gap-2 border-b py-1.5 transition-[width,height] ease-linear",
+            "rounded-t-[inherit] bg-background/90 backdrop-blur-md",
           )}
         >
           <div className="flex w-full flex-wrap items-center justify-between gap-2 px-4 lg:px-6">
@@ -46,7 +47,7 @@ export default async function Layout({ children }: Readonly<{ children: ReactNod
             </div>
           </div>
         </header>
-        <div className="h-full p-4 md:p-6">{children}</div>
+        <div className="h-full p-4 md:p-6"><AuthGate>{children}</AuthGate></div>
       </SidebarInset>
     </SidebarProvider>
   );

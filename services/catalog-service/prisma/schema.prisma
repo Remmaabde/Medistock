@@ -33,12 +33,20 @@ model Medicine {
   dosageForm          String   @map("dosage_form")
   manufacturer        String?
   barcode             String?
-  prescriptionClass   String   @default("OTC") @map("prescription_class")
+  prescriptionClass     String   @default("OTC") @map("prescription_class")
+  isControlledSubstance Boolean  @default(false) @map("is_controlled_substance")
+  scheduleClass         String   @default("NONE") @map("schedule_class")
   storageCondition    String   @default("ROOM_TEMP_15_25") @map("storage_condition")
   efdaRegistrationRef String?  @map("efda_registration_ref")
   baseUnit            String   @default("Tablet") @map("base_unit")
   packUnit            String?  @map("pack_unit")
-  unitsPerPack        Int      @default(1) @map("units_per_pack")
+  unitsPerPack         Int      @default(1) @map("units_per_pack")
+  stripsPerBox         Int      @default(1) @map("strips_per_box")
+  unitsPerStrip        Int      @default(1) @map("units_per_strip")
+  allowLooseDispensing Boolean  @default(true) @map("allow_loose_dispensing")
+  boxPriceEtb          Decimal? @map("box_price_etb") @db.Decimal(12, 2)
+  stripPriceEtb        Decimal? @map("strip_price_etb") @db.Decimal(12, 2)
+  unitPriceEtb         Decimal? @map("unit_price_etb") @db.Decimal(12, 2)
   sellingPriceEtb     Decimal  @default(0) @map("selling_price_etb") @db.Decimal(12, 2)
   taxCode             String   @default("EXEMPT_0") @map("tax_code")
   reorderLevel        Int      @default(10) @map("reorder_level")
@@ -66,4 +74,15 @@ model OutboxEvent {
 
   @@index([publishedAt, occurredAt])
   @@map("outbox_events")
+}
+
+model DrugInteraction {
+  id             String   @id @default(uuid()) @db.Uuid
+  ingredientA    String   @map("ingredient_a")
+  ingredientB    String   @map("ingredient_b")
+  severity       String
+  warningMessage String   @map("warning_message")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@map("drug_interactions")
 }

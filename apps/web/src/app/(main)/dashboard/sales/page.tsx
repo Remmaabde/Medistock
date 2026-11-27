@@ -19,7 +19,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { apiRequest } from "@/lib/api-client";
-import { formatDateByMode, formatEtb } from "@/lib/ethiopia";
+import { formatDateByMode, formatEtb, t } from "@/lib/ethiopia";
 import { useSessionStore } from "@/stores/session-store";
 
 interface SaleRecord {
@@ -97,9 +97,9 @@ export default function SalesHistoryPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Sales History & Returns</h1>
+        <h1 className="text-2xl font-bold tracking-tight">{t(locale, "salesTitle")}</h1>
         <p className="text-sm text-muted-foreground">
-          Complete POS receipt audit trail with batch traceability and controlled returns.
+          {t(locale, "salesSubtitle")}
         </p>
       </div>
 
@@ -119,12 +119,12 @@ export default function SalesHistoryPage() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Receipt #</TableHead>
-                  <TableHead>Date</TableHead>
+                  <TableHead>{t(locale, "dateCol")}</TableHead>
                   <TableHead>Items & Batches</TableHead>
-                  <TableHead>Payment</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="text-right">Total</TableHead>
-                  <TableHead className="text-right">Action</TableHead>
+                  <TableHead>{t(locale, "paymentCol")}</TableHead>
+                  <TableHead>{t(locale, "status")}</TableHead>
+                  <TableHead className="text-right">{t(locale, "totalCol")}</TableHead>
+                  <TableHead className="text-right">{t(locale, "actions")}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>

@@ -1,0 +1,12 @@
+global:
+  imageRegistry: ACCOUNT_ID.dkr.ecr.eu-central-1.amazonaws.com/medistock
+  imageTag: latest
+  pullPolicy: IfNotPresent
+  existingSecretName: medistock-prod-secrets
+  corsOrigin: https://app.yourpharmacy.et
+
+ingress:
+  enabled: true
+  className: alb
+  host: app.yourpharmacy.et
+  tlsSecretName: medistock-tls

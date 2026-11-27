@@ -126,6 +126,8 @@ export class TenantsService {
           calendarMode: dto.calendarMode,
           receiptFooterEn: dto.receiptFooterEn,
           receiptFooterAm: dto.receiptFooterAm,
+          receiptPaperWidth: dto.receiptPaperWidth,
+          fiscalPrinterUrl: dto.fiscalPrinterUrl?.trim(),
         },
       });
     });

@@ -110,6 +110,16 @@ export class UpdateOrganizationDto {
   @IsOptional()
   @IsString()
   receiptFooterAm?: string;
+
+  @ApiPropertyOptional({ enum: ['58mm', '80mm'] })
+  @IsOptional()
+  @IsIn(['58mm', '80mm'])
+  receiptPaperWidth?: string;
+
+  @ApiPropertyOptional({ example: 'http://127.0.0.1:9100/fiscal-print' })
+  @IsOptional()
+  @IsString()
+  fiscalPrinterUrl?: string;
 }
 
 export class CreateBranchDto {

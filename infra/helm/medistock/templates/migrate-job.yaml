@@ -1,0 +1,32 @@
+{{- range $name, $svc := .Values.services }}
+{{- if not $svc.isFrontend }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}-migrate-{{ $.Release.Revision }}
+  annotations:
+    "argocd.argoproj.io/hook": PreSync
+    "argocd.argoproj.io/hook-delete-policy": BeforeHookCreation
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      containers:
+        - name: prisma-migrate
+          image: "{{ $.Values.global.imageRegistry }}-{{ $name }}:{{ $.Values.global.imageTag }}"
+          command: ["npx", "prisma", "migrate", "deploy"]
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.global.existingSecretName }}
+                  key: MIGRATOR_URL_{{ $name | upper | replace "-" "_" }}
+{{- end }}
+{{- end }}

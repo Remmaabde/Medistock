@@ -14,6 +14,8 @@ export const PAYMENT_METHODS = [
   'BANK_TRANSFER',
   'CARD',
   'CREDIT',
+  'CBHI',
+  'CORPORATE_CREDIT',
 ] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
@@ -24,3 +26,6 @@ export const PRESCRIPTION_CLASSES = [
   'PSYCHOTROPIC',
 ] as const;
 export type PrescriptionClass = (typeof PRESCRIPTION_CLASSES)[number];
+
+export const SCHEDULE_CLASSES = ['NONE', 'NARCOTIC', 'PSYCHOTROPIC'] as const;
+export type ScheduleClass = (typeof SCHEDULE_CLASSES)[number];

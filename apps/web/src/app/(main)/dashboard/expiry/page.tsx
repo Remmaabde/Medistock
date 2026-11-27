@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { apiRequest } from "@/lib/api-client";
-import { formatDateByMode } from "@/lib/ethiopia";
+import { formatDateByMode, t } from "@/lib/ethiopia";
 import { useSessionStore } from "@/stores/session-store";
 
 interface BatchRow {
@@ -82,9 +82,9 @@ export default function ExpiryWatchPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Expiry & Medicine Recall Watch</h1>
+        <h1 className="text-2xl font-bold tracking-tight">{t(locale, "expiryTitle")}</h1>
         <p className="text-sm text-muted-foreground">
-          Expired, quarantined, and recalled batches are blocked automatically from FEFO POS allocation.
+          {t(locale, "expirySubtitle")}
         </p>
       </div>
 
@@ -119,7 +119,7 @@ export default function ExpiryWatchPage() {
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base text-destructive">
             <ShieldAlert className="h-4 w-4" />
-            Issue Instant Medicine Batch Recall (All Branches)
+            {t(locale, "issueRecall")}
           </CardTitle>
           <CardDescription>
             Locks every matching batch number across all branches of your organization immediately.
@@ -141,7 +141,7 @@ export default function ExpiryWatchPage() {
             </div>
             <div className="flex items-end">
               <Button type="submit" variant="destructive" className="w-full" disabled={!accessToken}>
-                <AlertOctagon className="mr-2 h-4 w-4" /> Quarantine Recall
+                <AlertOctagon className="mr-2 h-4 w-4" /> {t(locale, "quarantineRecall")}
               </Button>
             </div>
           </form>

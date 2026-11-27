@@ -47,6 +47,7 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { apiRequest } from "@/lib/api-client";
+import { type Locale, t } from "@/lib/ethiopia";
 import type {
   NavBadge,
   NavGroup,
@@ -64,22 +65,26 @@ interface NavItemProps {
   readonly isItemActive: (item: NavMainItem) => boolean;
   readonly isSubItemActive: (url: string) => boolean;
   readonly isSubmenuOpen: (item: NavMainParentItem) => boolean;
+  readonly locale: Locale;
 }
 interface NavLinkItemProps {
   readonly item: NavMainLinkItem;
   readonly isActive: boolean;
   readonly showIconFallback: boolean;
+  readonly locale: Locale;
 }
 interface NavLinkIconProps {
   readonly item: NavMainLinkItem;
   readonly showFallback: boolean;
 }
 interface NavDropdownItemProps {
+  readonly locale: Locale;
   readonly item: NavMainParentItem;
   readonly isActive: boolean;
   readonly isSubItemActive: (url: string) => boolean;
 }
 interface NavCollapsibleItemProps {
+  readonly locale: Locale;
   readonly item: NavMainParentItem;
   readonly isActive: boolean;
   readonly defaultOpen: boolean;
@@ -112,6 +117,7 @@ export function NavMain({ items }: NavMainProps) {
   const path = usePathname();
   const router = useRouter();
   const accessToken = useSessionStore((s) => s.accessToken);
+  const locale = useSessionStore((s) => s.locale);
 
   const [inboxOpen, setInboxOpen] = useState(false);
   const [notifications, setNotifications] = useState<PharmacyNotification[]>([]);
@@ -167,7 +173,7 @@ export function NavMain({ items }: NavMainProps) {
                     className="bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground active:bg-primary/90 active:text-primary-foreground min-w-8 duration-200 ease-linear"
                   >
                     <PlusCircleIcon />
-                    <span>Quick Create</span>
+                    <span>{t(locale, "quickCreate")}</span>
                   </SidebarMenuButton>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent side="right" align="start" className="w-56">
@@ -229,7 +235,7 @@ export function NavMain({ items }: NavMainProps) {
         <SidebarGroup key={group.id}>
           {group.label && (
             <SidebarGroupLabel className="group-data-[collapsible=icon]:pointer-events-none">
-              {group.label}
+              {group.labelKey ? t(locale, group.labelKey) : group.label}
             </SidebarGroupLabel>
           )}
           <SidebarGroupContent>
@@ -241,6 +247,7 @@ export function NavMain({ items }: NavMainProps) {
                   isItemActive={isItemActive}
                   isSubItemActive={isSubItemActive}
                   isSubmenuOpen={isSubmenuOpen}
+                  locale={locale}
                 />
               ))}
             </SidebarMenu>
@@ -302,18 +309,19 @@ export function NavMain({ items }: NavMainProps) {
   );
 }
 
-function NavItem({ item, isItemActive, isSubItemActive, isSubmenuOpen }: NavItemProps) {
+function NavItem({ item, isItemActive, isSubItemActive, isSubmenuOpen, locale }: NavItemProps) {
   const { state, isMobile } = useSidebar();
   const isCollapsedDesktop = state === "collapsed" && !isMobile;
 
   if (!hasSubItems(item)) {
-    return <NavLinkItem item={item} isActive={isItemActive(item)} showIconFallback={isCollapsedDesktop} />;
+    return <NavLinkItem item={item} isActive={isItemActive(item)} showIconFallback={isCollapsedDesktop} locale={locale} />;
   }
   if (isCollapsedDesktop) {
-    return <NavDropdownItem item={item} isActive={isItemActive(item)} isSubItemActive={isSubItemActive} />;
+    return <NavDropdownItem item={item} isActive={isItemActive(item)} isSubItemActive={isSubItemActive} locale={locale} />;
   }
   return (
     <NavCollapsibleItem
+      locale={locale}
       item={item}
       isActive={isItemActive(item)}
       defaultOpen={isSubmenuOpen(item)}
@@ -322,7 +330,7 @@ function NavItem({ item, isItemActive, isSubItemActive, isSubmenuOpen }: NavItem
   );
 }
 
-function NavLinkItem({ item, isActive, showIconFallback }: NavLinkItemProps) {
+function NavLinkItem({ item, isActive, showIconFallback, locale }: NavLinkItemProps) {
   return (
     <SidebarMenuItem>
       <SidebarMenuButton asChild aria-disabled={item.disabled} tooltip={item.title} isActive={isActive}>
@@ -333,7 +341,7 @@ function NavLinkItem({ item, isActive, showIconFallback }: NavLinkItemProps) {
           rel={item.newTab ? "noreferrer" : undefined}
         >
           <NavLinkIcon item={item} showFallback={showIconFallback} />
-          <span>{item.title}</span>
+          <span>{item.titleKey ? t(locale, item.titleKey) : item.title}</span>
         </Link>
       </SidebarMenuButton>
       <NavItemBadge badge={item.badge} />
@@ -348,7 +356,7 @@ function NavLinkIcon({ item, showFallback }: NavLinkIconProps) {
   return null;
 }
 
-function NavDropdownItem({ item, isActive, isSubItemActive }: NavDropdownItemProps) {
+function NavDropdownItem({ item, isActive, isSubItemActive, locale }: NavDropdownItemProps) {
   const Icon = item.icon;
   return (
     <SidebarMenuItem>
@@ -356,7 +364,7 @@ function NavDropdownItem({ item, isActive, isSubItemActive }: NavDropdownItemPro
         <DropdownMenuTrigger asChild>
           <SidebarMenuButton tooltip={item.title} isActive={isActive} disabled={item.disabled}>
             {Icon ? <Icon /> : <CollapsedIconFallback title={item.title} />}
-            <span>{item.title}</span>
+            <span>{item.titleKey ? t(locale, item.titleKey) : item.title}</span>
           </SidebarMenuButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent side="right" align="start" sideOffset={12} className="w-48">
@@ -386,7 +394,7 @@ function NavDropdownItem({ item, isActive, isSubItemActive }: NavDropdownItemPro
   );
 }
 
-function NavCollapsibleItem({ item, isActive, defaultOpen, isSubItemActive }: NavCollapsibleItemProps) {
+function NavCollapsibleItem({ item, isActive, defaultOpen, isSubItemActive, locale }: NavCollapsibleItemProps) {
   const Icon = item.icon;
   return (
     <Collapsible asChild defaultOpen={defaultOpen} className="group/collapsible">
@@ -394,7 +402,7 @@ function NavCollapsibleItem({ item, isActive, defaultOpen, isSubItemActive }: Na
         <CollapsibleTrigger asChild>
           <SidebarMenuButton tooltip={item.title} isActive={isActive} disabled={item.disabled}>
             {Icon && <Icon />}
-            <span>{item.title}</span>
+            <span>{item.titleKey ? t(locale, item.titleKey) : item.title}</span>
             <ChevronRight className="ml-auto transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90" />
           </SidebarMenuButton>
         </CollapsibleTrigger>

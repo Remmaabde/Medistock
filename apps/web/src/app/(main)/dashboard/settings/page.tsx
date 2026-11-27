@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { apiRequest } from "@/lib/api-client";
+import { t } from "@/lib/ethiopia";
 import { useSessionStore } from "@/stores/session-store";
 
 interface Branch {
@@ -40,12 +41,14 @@ interface OrgData {
   efdaLicenseNumber?: string | null;
   defaultCurrency: string;
   timezone: string;
+  receiptPaperWidth?: string;
+  fiscalPrinterUrl?: string | null;
   branches: Branch[];
   taxConfigs: TaxConfig[];
 }
 
 export default function SettingsPage() {
-  const accessToken = useSessionStore((s) => s.accessToken);
+  const { accessToken, locale } = useSessionStore();
   const [org, setOrg] = useState<OrgData | null>(null);
   const [notBootstrapped, setNotBootstrapped] = useState(false);
 
@@ -64,12 +67,33 @@ export default function SettingsPage() {
   const [taxCode, setTaxCode] = useState("");
   const [taxName, setTaxName] = useState("");
   const [taxRate, setTaxRate] = useState("15");
+  const [paperWidth, setPaperWidth] = useState("80mm");
+  const [fiscalUrl, setFiscalUrl] = useState("");
 
   const loadSettings = useCallback(async () => {
-    if (!accessToken) return;
+    async function handleSaveFiscal(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      await apiRequest("/api/v1/tenants/organizations/current", {
+        method: "PATCH",
+        body: JSON.stringify({
+          receiptPaperWidth: paperWidth,
+          fiscalPrinterUrl: fiscalUrl,
+        }),
+      });
+      toast.success("Thermal paper & ERCA fiscal bridge settings saved");
+      await loadSettings();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to save settings");
+    }
+  }
+
+  if (!accessToken) return;
     try {
       const data = await apiRequest<OrgData>("/api/v1/tenants/organizations/current");
       setOrg(data);
+      setPaperWidth(data.receiptPaperWidth || '80mm');
+      setFiscalUrl(data.fiscalPrinterUrl || '');
       setNotBootstrapped(false);
     } catch {
       setOrg(null);
@@ -141,6 +165,23 @@ export default function SettingsPage() {
     }
   }
 
+  async function handleSaveFiscal(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      await apiRequest("/api/v1/tenants/organizations/current", {
+        method: "PATCH",
+        body: JSON.stringify({
+          receiptPaperWidth: paperWidth,
+          fiscalPrinterUrl: fiscalUrl,
+        }),
+      });
+      toast.success("Thermal paper & ERCA fiscal bridge settings saved");
+      await loadSettings();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to save settings");
+    }
+  }
+
   if (!accessToken) {
     return (
       <Card>
@@ -184,22 +225,22 @@ export default function SettingsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Pharmacy, Branches & Tax Settings</h1>
+        <h1 className="text-2xl font-bold tracking-tight">{t(locale, "settingsTitle")}</h1>
         <p className="text-sm text-muted-foreground">
-          Managed live by Tenant Service (`medistock_tenant`) with strict PostgreSQL RLS isolation.
+          {t(locale, "settingsSubtitle")}
         </p>
       </div>
 
       <Tabs defaultValue="branches" className="space-y-4">
         <TabsList>
           <TabsTrigger value="org" className="gap-1.5">
-            <Building2 className="h-4 w-4" /> Organization
+            <Building2 className="h-4 w-4" /> {t(locale, "tabOrg")}
           </TabsTrigger>
           <TabsTrigger value="branches" className="gap-1.5">
-            <MapPin className="h-4 w-4" /> Branches ({org?.branches.length ?? 0})
+            <MapPin className="h-4 w-4" /> {t(locale, "tabBranches")} ({org?.branches.length ?? 0})
           </TabsTrigger>
           <TabsTrigger value="tax" className="gap-1.5">
-            <Percent className="h-4 w-4" /> Tax Rules ({org?.taxConfigs.length ?? 0})
+            <Percent className="h-4 w-4" /> {t(locale, "tabTax")} ({org?.taxConfigs.length ?? 0})
           </TabsTrigger>
         </TabsList>
 
@@ -222,6 +263,30 @@ export default function SettingsPage() {
                 <p className="text-muted-foreground">Tenant UUID</p>
                 <p className="font-mono text-xs">{org?.id}</p>
               </div>
+            </CardContent>
+          </Card>
+          <Card className="mt-4">
+            <CardHeader>
+              <CardTitle className="text-base">58mm / 80mm Thermal Printer &amp; ERCA / MoR Fiscal Bridge</CardTitle>
+              <CardDescription>Verify local fiscal device driver specs with your Ethiopian CPA before enabling live fiscalization.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={handleSaveFiscal} className="grid gap-3 md:grid-cols-3">
+                <div className="space-y-1.5">
+                  <Label>Thermal Paper Width</Label>
+                  <select className="h-9 w-full rounded-md border bg-background px-3 text-sm" value={paperWidth} onChange={(e) => setPaperWidth(e.target.value)}>
+                    <option value="80mm">80mm Standard POS</option>
+                    <option value="58mm">58mm Compact POS</option>
+                  </select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Local Fiscal Bridge Webhook URL</Label>
+                  <Input value={fiscalUrl} onChange={(e) => setFiscalUrl(e.target.value)} placeholder="http://127.0.0.1:9100/fiscal-print" />
+                </div>
+                <div className="flex items-end">
+                  <Button type="submit">Save Receipt &amp; Fiscal Settings</Button>
+                </div>
+              </form>
             </CardContent>
           </Card>
         </TabsContent>
