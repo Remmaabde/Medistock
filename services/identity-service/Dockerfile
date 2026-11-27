@@ -10,7 +10,7 @@ COPY packages ./packages
 COPY services/identity-service/package.json ./services/identity-service/package.json
 RUN pnpm install --frozen-lockfile --filter @medistock/identity-service...
 COPY services/identity-service ./services/identity-service
-RUN pnpm build:packages
+RUN pnpm --filter @medistock/identity-service^... build
 RUN pnpm --filter @medistock/identity-service prisma:generate
 RUN pnpm --filter @medistock/identity-service build
 

@@ -10,7 +10,7 @@ COPY packages ./packages
 COPY services/procurement-service/package.json ./services/procurement-service/package.json
 RUN pnpm install --frozen-lockfile --filter @medistock/procurement-service...
 COPY services/procurement-service ./services/procurement-service
-RUN pnpm build:packages
+RUN pnpm --filter @medistock/procurement-service^... build
 RUN pnpm --filter @medistock/procurement-service prisma:generate
 RUN pnpm --filter @medistock/procurement-service build
 

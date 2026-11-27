@@ -10,7 +10,7 @@ COPY packages ./packages
 COPY services/sales-service/package.json ./services/sales-service/package.json
 RUN pnpm install --frozen-lockfile --filter @medistock/sales-service...
 COPY services/sales-service ./services/sales-service
-RUN pnpm build:packages
+RUN pnpm --filter @medistock/sales-service^... build
 RUN pnpm --filter @medistock/sales-service prisma:generate
 RUN pnpm --filter @medistock/sales-service build
 

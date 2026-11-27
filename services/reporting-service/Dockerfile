@@ -10,7 +10,7 @@ COPY packages ./packages
 COPY services/reporting-service/package.json ./services/reporting-service/package.json
 RUN pnpm install --frozen-lockfile --filter @medistock/reporting-service...
 COPY services/reporting-service ./services/reporting-service
-RUN pnpm build:packages
+RUN pnpm --filter @medistock/reporting-service^... build
 RUN pnpm --filter @medistock/reporting-service prisma:generate
 RUN pnpm --filter @medistock/reporting-service build
 

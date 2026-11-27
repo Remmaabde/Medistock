@@ -10,7 +10,7 @@ COPY packages ./packages
 COPY services/notification-service/package.json ./services/notification-service/package.json
 RUN pnpm install --frozen-lockfile --filter @medistock/notification-service...
 COPY services/notification-service ./services/notification-service
-RUN pnpm build:packages
+RUN pnpm --filter @medistock/notification-service^... build
 RUN pnpm --filter @medistock/notification-service prisma:generate
 RUN pnpm --filter @medistock/notification-service build
 

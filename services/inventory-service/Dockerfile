@@ -10,7 +10,7 @@ COPY packages ./packages
 COPY services/inventory-service/package.json ./services/inventory-service/package.json
 RUN pnpm install --frozen-lockfile --filter @medistock/inventory-service...
 COPY services/inventory-service ./services/inventory-service
-RUN pnpm build:packages
+RUN pnpm --filter @medistock/inventory-service^... build
 RUN pnpm --filter @medistock/inventory-service prisma:generate
 RUN pnpm --filter @medistock/inventory-service build
 

@@ -10,7 +10,7 @@ COPY packages ./packages
 COPY services/tenant-service/package.json ./services/tenant-service/package.json
 RUN pnpm install --frozen-lockfile --filter @medistock/tenant-service...
 COPY services/tenant-service ./services/tenant-service
-RUN pnpm build:packages
+RUN pnpm --filter @medistock/tenant-service^... build
 RUN pnpm --filter @medistock/tenant-service prisma:generate
 RUN pnpm --filter @medistock/tenant-service build
 
