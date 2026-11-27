@@ -122,7 +122,7 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Trivy Container Security Scan
-        uses: aquasecurity/trivy-action@0.29.0
+        uses: aquasecurity/trivy-action@master
         with:
           image-ref: ${{ needs.discover-services.outputs.ghcr_prefix }}-${{ matrix.target.name }}:sha-${{ github.sha }}
           format: table
