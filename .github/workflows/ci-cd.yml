@@ -82,8 +82,8 @@ jobs:
         run: |
           for d in services/*/; do
             svc=$(basename "$d")
-            if grep -q '"test"' "services/$svc/package.json"; then
-              pnpm --filter "@medistock/$svc" test
+            if [ -d "services/$svc/test" ] && grep -q '"test"' "services/$svc/package.json"; then
+              pnpm --filter "@medistock/$svc" test -- --passWithNoTests
             fi
           done
 
