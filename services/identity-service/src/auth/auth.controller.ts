@@ -16,10 +16,13 @@ import { resolveCorrelationId, CORRELATION_ID_HEADER } from '@medistock/observab
 import { PERMISSIONS } from '@medistock/contracts';
 import { AuthService } from './auth.service';
 import {
+  ChangePasswordDto,
   CreateEmployeeDto,
+  ForgotPasswordDto,
   LoginDto,
   RefreshTokenDto,
   RegisterOwnerDto,
+  ResetPasswordDto,
   ResendOtpDto,
   SwitchContextDto,
   VerifyOtpDto,
@@ -55,6 +58,32 @@ export class AuthController {
       dto,
       resolveCorrelationId(req.headers[CORRELATION_ID_HEADER]),
     );
+  }
+
+  @Post('forgot-password')
+  forgotPassword(@Body() dto: ForgotPasswordDto, @Req() req: Request) {
+    return this.authService.forgotPassword(
+      dto,
+      resolveCorrelationId(req.headers[CORRELATION_ID_HEADER]),
+    );
+  }
+
+  @Post('reset-password')
+  resetPassword(@Body() dto: ResetPasswordDto, @Req() req: Request) {
+    return this.authService.resetPassword(dto, {
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Post('change-password')
+  changePassword(@Body() dto: ChangePasswordDto, @Req() req: AuthenticatedRequest) {
+    return this.authService.changePassword(req.user, dto, {
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
   }
 
   @Post('login')

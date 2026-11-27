@@ -21,10 +21,13 @@ import {
   verifyPassword,
 } from './password.util';
 import {
+  ChangePasswordDto,
   CreateEmployeeDto,
+  ForgotPasswordDto,
   LoginDto,
   RefreshTokenDto,
   RegisterOwnerDto,
+  ResetPasswordDto,
   ResendOtpDto,
   SwitchContextDto,
   UpdateEmployeeDto,
@@ -204,6 +207,7 @@ export class AuthService {
       email: user.email,
       fullName: user.fullName,
       isVerified: user.isVerified,
+      mustChangePassword: false,
       tenantId,
       role: 'ORG_OWNER',
       hasAllBranchAccess: true,
@@ -341,6 +345,7 @@ export class AuthService {
     channel: 'EMAIL' | 'PHONE';
     destination: string;
     correlationId: string;
+    purpose?: 'REGISTRATION' | 'PASSWORD_RESET';
   }) {
     const code = randomInt(100000, 1000000).toString();
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
@@ -351,7 +356,7 @@ export class AuthService {
           userId: params.userId,
           channel: params.channel,
           destination: params.destination,
-          purpose: 'REGISTRATION',
+          purpose: params.purpose ?? 'REGISTRATION',
           codeHash: hashOpaqueToken(code),
           expiresAt,
         },
@@ -407,6 +412,177 @@ export class AuthService {
       expiresAt: expiresAt.toISOString(),
       ...(isDev ? { devOtpPreview: code } : {}),
     };
+  }
+
+  async changePassword(
+    actor: AuthenticatedJwtPayload,
+    dto: ChangePasswordDto,
+    meta: { ipAddress?: string; userAgent?: string },
+  ) {
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: actor.sub } });
+    const valid = await verifyPassword(dto.currentPassword, user.passwordHash);
+    if (!valid) {
+      throw new UnauthorizedException('Current password is incorrect');
+    }
+    if (dto.currentPassword === dto.newPassword) {
+      throw new BadRequestException('New password must differ from current password');
+    }
+
+    const newHash = await hashPassword(dto.newPassword);
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: { passwordHash: newHash, mustChangePassword: false },
+    });
+
+    await this.prisma.withRlsContext({ tenantId: actor.tenantId, userId: user.id }, async (tx) => {
+      await tx.refreshToken.updateMany({
+        where: { userId: user.id, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      await tx.authAuditLog.create({
+        data: {
+          tenantId: actor.tenantId,
+          userId: user.id,
+          action: 'PASSWORD_CHANGED',
+          ipAddress: meta.ipAddress ?? null,
+          userAgent: meta.userAgent ?? null,
+        },
+      });
+    });
+
+    return { changed: true, mustChangePassword: false };
+  }
+
+  async forgotPassword(dto: ForgotPasswordDto, correlationId: string) {
+    const ident = dto.identifier.trim();
+    const user = await this.prisma.user.findFirst({
+      where: {
+        OR: [{ email: ident.toLowerCase() }, { phone: ident }],
+      },
+    });
+
+    // Zero user enumeration: always respond cleanly
+    if (!user || !user.isActive) {
+      return {
+        requested: true,
+        message: 'If an account matches that email or phone, a 6-digit recovery code was sent.',
+      };
+    }
+
+    const recent = await this.prisma.otpChallenge.findFirst({
+      where: { userId: user.id, purpose: 'PASSWORD_RESET' },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (recent && Date.now() - recent.createdAt.getTime() < 60_000) {
+      throw new HttpException(
+        'Please wait 60 seconds before requesting another recovery code.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
+    const channel: 'EMAIL' | 'PHONE' =
+      dto.channel ?? (ident.includes('@') ? 'EMAIL' : user.phone ? 'PHONE' : 'EMAIL');
+    const destination = channel === 'PHONE' ? user.phone : user.email;
+    if (!destination) {
+      throw new BadRequestException('No phone number registered on this account');
+    }
+
+    const membership = await this.prisma.withRlsContext({ userId: user.id }, async (tx) =>
+      tx.tenantMembership.findFirst({ where: { userId: user.id, status: 'ACTIVE' } }),
+    );
+
+    const verification = await this.createAndDispatchOtp({
+      userId: user.id,
+      tenantId: membership?.tenantId ?? randomUUID(),
+      channel,
+      destination,
+      correlationId,
+      purpose: 'PASSWORD_RESET',
+    });
+
+    return {
+      requested: true,
+      message: 'If an account matches that email or phone, a 6-digit recovery code was sent.',
+      ...verification,
+    };
+  }
+
+  async resetPassword(
+    dto: ResetPasswordDto,
+    meta: { ipAddress?: string; userAgent?: string },
+  ) {
+    const ident = dto.identifier.trim();
+    const user = await this.prisma.user.findFirst({
+      where: {
+        OR: [{ email: ident.toLowerCase() }, { phone: ident }],
+      },
+    });
+    if (!user) {
+      throw new BadRequestException('Invalid recovery code or account');
+    }
+
+    const challenge = await this.prisma.otpChallenge.findFirst({
+      where: {
+        userId: user.id,
+        purpose: 'PASSWORD_RESET',
+        consumedAt: null,
+        expiresAt: { gt: new Date() },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (!challenge) {
+      throw new BadRequestException('Recovery code expired or not found. Request a new code.');
+    }
+    if (challenge.attempts >= challenge.maxAttempts) {
+      throw new HttpException('Too many failed attempts. Request a new code.', HttpStatus.TOO_MANY_REQUESTS);
+    }
+
+    const incomingHash = Buffer.from(hashOpaqueToken(dto.code.trim()), 'hex');
+    const storedHash = Buffer.from(challenge.codeHash, 'hex');
+    const matches = incomingHash.length === storedHash.length && timingSafeEqual(incomingHash, storedHash);
+    if (!matches) {
+      await this.prisma.otpChallenge.update({
+        where: { id: challenge.id },
+        data: { attempts: { increment: 1 } },
+      });
+      throw new BadRequestException('Invalid recovery code');
+    }
+
+    const newHash = await hashPassword(dto.newPassword);
+    await this.prisma.$transaction(async (tx) => {
+      await tx.otpChallenge.update({
+        where: { id: challenge.id },
+        data: { consumedAt: new Date() },
+      });
+      await tx.user.update({
+        where: { id: user.id },
+        data: { passwordHash: newHash, mustChangePassword: false, isVerified: true, verifiedAt: user.verifiedAt ?? new Date() },
+      });
+    });
+
+    const membership = await this.prisma.withRlsContext({ userId: user.id }, async (tx) =>
+      tx.tenantMembership.findFirst({ where: { userId: user.id, status: 'ACTIVE' } }),
+    );
+    if (membership) {
+      await this.prisma.withRlsContext({ tenantId: membership.tenantId, userId: user.id }, async (tx) => {
+        await tx.refreshToken.updateMany({
+          where: { userId: user.id, revokedAt: null },
+          data: { revokedAt: new Date() },
+        });
+        await tx.authAuditLog.create({
+          data: {
+            tenantId: membership.tenantId,
+            userId: user.id,
+            action: 'PASSWORD_RESET_SUCCESS',
+            ipAddress: meta.ipAddress ?? null,
+            userAgent: meta.userAgent ?? null,
+          },
+        });
+      });
+    }
+
+    return { reset: true };
   }
 
   async login(
@@ -465,6 +641,7 @@ export class AuthService {
       email: user.email,
       fullName: user.fullName,
       isVerified: user.isVerified,
+      mustChangePassword: user.mustChangePassword,
       tenantId: selected.tenantId,
       role: selected.role,
       hasAllBranchAccess: selected.hasAllBranchAccess,
@@ -628,6 +805,7 @@ export class AuthService {
       email: user.email,
       fullName: user.fullName,
       isVerified: user.isVerified,
+      mustChangePassword: user.mustChangePassword,
       tenantId: membership.tenantId,
       role: membership.role,
       hasAllBranchAccess: membership.hasAllBranchAccess,
@@ -701,6 +879,7 @@ export class AuthService {
           fullName: dto.fullName.trim(),
           passwordHash,
           isVerified: true,
+          mustChangePassword: true,
         },
       });
     }
@@ -842,6 +1021,7 @@ export class AuthService {
     email: string;
     fullName: string;
     isVerified: boolean;
+    mustChangePassword: boolean;
     tenantId: string;
     role: string;
     hasAllBranchAccess: boolean;
@@ -892,6 +1072,7 @@ export class AuthService {
         email: params.email,
         fullName: params.fullName,
         isVerified: params.isVerified,
+        mustChangePassword: params.mustChangePassword,
       },
       context: payload,
     };

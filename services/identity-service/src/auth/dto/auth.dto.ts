@@ -157,3 +157,44 @@ export class UpdateEmployeeDto {
   @IsIn(['ACTIVE', 'SUSPENDED'])
   status?: 'ACTIVE' | 'SUSPENDED';
 }
+
+export class ChangePasswordDto {
+  @ApiProperty()
+  @IsString()
+  @MinLength(1)
+  currentPassword!: string;
+
+  @ApiProperty({ minLength: 8 })
+  @IsString()
+  @MinLength(8)
+  newPassword!: string;
+}
+
+export class ForgotPasswordDto {
+  @ApiProperty({ example: 'abebe@selampharmacy.et or +251911223344' })
+  @IsString()
+  @MinLength(3)
+  identifier!: string;
+
+  @ApiPropertyOptional({ enum: ['EMAIL', 'PHONE'] })
+  @IsOptional()
+  @IsIn(['EMAIL', 'PHONE'])
+  channel?: 'EMAIL' | 'PHONE';
+}
+
+export class ResetPasswordDto {
+  @ApiProperty({ example: 'abebe@selampharmacy.et or +251911223344' })
+  @IsString()
+  @MinLength(3)
+  identifier!: string;
+
+  @ApiProperty({ example: '482910' })
+  @IsString()
+  @Length(6, 6)
+  code!: string;
+
+  @ApiProperty({ minLength: 8 })
+  @IsString()
+  @MinLength(8)
+  newPassword!: string;
+}

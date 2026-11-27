@@ -16,6 +16,7 @@ import {
   Smartphone,
   TrendingUp,
 } from "lucide-react";
+import { ThemeToggle } from "@/components/medistock/theme-toggle";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -89,6 +90,7 @@ export default function PublicLandingPage() {
           </nav>
 
           <div className="flex items-center gap-2">
+            <ThemeToggle />
             <Button asChild variant="ghost" size="sm"><Link href="/signin">Sign In</Link></Button>
             <Button asChild size="sm">
               <Link href="/signup">Register Pharmacy <ArrowRight className="ml-1.5 h-3.5 w-3.5" /></Link>

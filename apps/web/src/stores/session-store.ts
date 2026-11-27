@@ -19,6 +19,8 @@ export interface SessionUser {
   id: string;
   email: string;
   fullName: string;
+  isVerified?: boolean;
+  mustChangePassword?: boolean;
 }
 
 export interface AvailableTenant {

@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { Building2, CheckCircle2, Mail, Smartphone } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
+import { ThemeToggle } from "@/components/medistock/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -132,7 +133,8 @@ export default function SignUpPharmacyPage() {
 
   if (step === "otp") {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-muted/30 p-4">
+      <div className="relative flex min-h-screen items-center justify-center bg-muted/30 p-4">
+      <div className="fixed right-4 top-4 z-50"><ThemeToggle /></div>
         <Card className="w-full max-w-md shadow-lg">
           <CardHeader className="space-y-2 text-center">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-600 text-white">
@@ -184,7 +186,8 @@ export default function SignUpPharmacyPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-muted/30 p-4">
+    <div className="relative flex min-h-screen items-center justify-center bg-muted/30 p-4">
+      <div className="fixed right-4 top-4 z-50"><ThemeToggle /></div>
       <Card className="w-full max-w-2xl shadow-lg">
         <CardHeader className="space-y-1">
           <div className="flex items-center gap-2 text-emerald-600">
