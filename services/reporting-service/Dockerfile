@@ -4,7 +4,7 @@ RUN apk add --no-cache openssl bash && corepack enable && corepack prepare pnpm@
 WORKDIR /app
 
 FROM base AS builder
-COPY package.json pnpm-workspace.yaml tsconfig.base.json turbo.json ./
+COPY package.json pnpm-workspace.yaml tsconfig.json tsconfig.base.json turbo.json ./
 COPY pnpm-lock.yaml* ./
 COPY packages ./packages
 COPY services/reporting-service/package.json ./services/reporting-service/package.json

@@ -3,23 +3,23 @@
 import { useSessionStore } from "@/stores/session-store";
 
 const IDENTITY_API_BASE =
-  process.env.NEXT_PUBLIC_IDENTITY_API_URL || "http://localhost:3001";
+  process.env.NEXT_PUBLIC_IDENTITY_API_URL || "";
 const CATALOG_API_BASE =
-  process.env.NEXT_PUBLIC_CATALOG_API_URL || "http://localhost:3003";
+  process.env.NEXT_PUBLIC_CATALOG_API_URL || "";
 const INVENTORY_API_BASE =
-  process.env.NEXT_PUBLIC_INVENTORY_API_URL || "http://localhost:3004";
+  process.env.NEXT_PUBLIC_INVENTORY_API_URL || "";
 const PROCUREMENT_API_BASE =
-  process.env.NEXT_PUBLIC_PROCUREMENT_API_URL || "http://localhost:3005";
+  process.env.NEXT_PUBLIC_PROCUREMENT_API_URL || "";
 const SALES_API_BASE =
-  process.env.NEXT_PUBLIC_SALES_API_URL || "http://localhost:3006";
+  process.env.NEXT_PUBLIC_SALES_API_URL || "";
 const TENANT_API_BASE =
   process.env.NEXT_PUBLIC_TENANT_API_URL ||
   process.env.NEXT_PUBLIC_API_URL ||
-  "http://localhost:3002";
+  "";
 const NOTIFICATION_API_BASE =
-  process.env.NEXT_PUBLIC_NOTIFICATION_API_URL || "http://localhost:3007";
+  process.env.NEXT_PUBLIC_NOTIFICATION_API_URL || "";
 const REPORTING_API_BASE =
-  process.env.NEXT_PUBLIC_REPORTING_API_URL || "http://localhost:3008";
+  process.env.NEXT_PUBLIC_REPORTING_API_URL || "";
 
 function resolveBaseUrl(path: string): string {
   if (path.startsWith("/api/v1/notifications")) {

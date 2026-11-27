@@ -4,13 +4,13 @@ RUN apk add --no-cache openssl bash && corepack enable && corepack prepare pnpm@
 WORKDIR /app
 
 FROM base AS builder
-COPY package.json pnpm-workspace.yaml tsconfig.base.json turbo.json ./
+COPY package.json pnpm-workspace.yaml tsconfig.json tsconfig.base.json turbo.json ./
 COPY pnpm-lock.yaml* ./
 COPY packages ./packages
 COPY services/catalog-service/package.json ./services/catalog-service/package.json
 RUN pnpm install --frozen-lockfile --filter @medistock/catalog-service...
 COPY services/catalog-service ./services/catalog-service
-RUN pnpm build:packages
+RUN pnpm --filter @medistock/catalog-service^... build
 RUN pnpm --filter @medistock/catalog-service prisma:generate
 RUN pnpm --filter @medistock/catalog-service build
 
