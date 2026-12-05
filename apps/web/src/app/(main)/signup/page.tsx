@@ -36,7 +36,6 @@ export default function SignUpPharmacyPage() {
 
   const [otpCode, setOtpCode] = useState("");
   const [maskedDest, setMaskedDest] = useState("");
-  const [devOtpPreview, setDevOtpPreview] = useState<string | null>(null);
 
   async function handleRegister(e: React.FormEvent) {
     e.preventDefault();
@@ -50,7 +49,6 @@ export default function SignUpPharmacyPage() {
         verification?: {
           channel: "EMAIL" | "PHONE";
           destination: string;
-          devOtpPreview?: string;
         };
       }>("/api/v1/auth/register-owner", {
         method: "POST",
@@ -85,7 +83,6 @@ export default function SignUpPharmacyPage() {
       });
 
       setMaskedDest(authRes.verification?.destination ?? email);
-      setDevOtpPreview(authRes.verification?.devOtpPreview ?? null);
       setStep("otp");
       toast.success(`OTP sent via ${otpChannel}!`);
     } catch (err) {
@@ -115,7 +112,7 @@ export default function SignUpPharmacyPage() {
 
   async function handleResendOtp() {
     try {
-      const res = await apiRequest<{ destination: string; devOtpPreview?: string }>(
+      const res = await apiRequest<{ destination: string }>(
         "/api/v1/auth/resend-otp",
         {
           method: "POST",
@@ -124,7 +121,6 @@ export default function SignUpPharmacyPage() {
         },
       );
       setMaskedDest(res.destination);
-      setDevOtpPreview(res.devOtpPreview ?? null);
       toast.success("A new OTP code has been sent");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not resend OTP");
@@ -142,13 +138,9 @@ export default function SignUpPharmacyPage() {
             </div>
             <CardTitle className="text-xl">Verify Your {otpChannel === "PHONE" ? "Phone" : "Email"}</CardTitle>
             <CardDescription>
-              We sent a 6-digit verification code to <span className="font-medium text-foreground">{maskedDest}</span>
+              We sent a 6-digit verification code to <span className="font-medium text-foreground">{maskedDest}</span>. Please check your inbox (or spam folder) and enter the code below.
             </CardDescription>
-            {devOtpPreview && (
-              <Badge variant="secondary" className="mx-auto mt-1 font-mono">
-                DEV OTP Preview: {devOtpPreview}
-              </Badge>
-            )}
+
           </CardHeader>
           <form onSubmit={handleVerifyOtp}>
             <CardContent className="space-y-4">

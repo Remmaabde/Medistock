@@ -397,8 +397,7 @@ export class AuthService {
       }).catch(() => undefined);
     }
 
-    const isDev = this.config.get('NODE_ENV', 'development') !== 'production';
-    if (isDev) {
+    if (this.config.get('EXPOSE_DEV_OTP', 'false') === 'true') {
       this.logger.info(
         `[DEV OTP] ${params.channel} -> ${params.destination} | Code: ${code}`,
         { tenantId: params.tenantId, correlationId: params.correlationId },
@@ -410,7 +409,6 @@ export class AuthService {
       channel: params.channel,
       destination: maskDestination(params.channel, params.destination),
       expiresAt: expiresAt.toISOString(),
-      ...(isDev ? { devOtpPreview: code } : {}),
     };
   }
 

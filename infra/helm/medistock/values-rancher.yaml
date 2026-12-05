@@ -1,0 +1,15 @@
+global:
+  imageRegistry: docker.io/reemedris/medistock
+  imageTag: latest
+  pullPolicy: Always
+  imagePullSecretName: dockerhub-regcred
+  existingSecretName: medistock-prod-secrets
+  corsOrigin: "*"
+
+ingress:
+  enabled: true
+  className: nginx
+  # Use your domain OR <RANCHER_LB_PUBLIC_IP>.sslip.io (leave empty "" to match any host/IP)
+  host: ""
+  tlsEnabled: false
+  tlsSecretName: medistock-tls

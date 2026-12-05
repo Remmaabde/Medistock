@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, KeyRound } from "lucide-react";
 import { toast } from "sonner";
-import { Badge } from "@/components/ui/badge";
 import { ThemeToggle } from "@/components/medistock/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -23,14 +22,13 @@ export default function ForgotPasswordPage() {
   const [code, setCode] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [devOtpPreview, setDevOtpPreview] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   async function handleRequestRecovery(e: React.FormEvent) {
     e.preventDefault();
     setLoading(true);
     try {
-      const res = await apiRequest<{ message: string; devOtpPreview?: string }>(
+      const res = await apiRequest<{ message: string }>(
         "/api/v1/auth/forgot-password",
         {
           method: "POST",
@@ -38,7 +36,6 @@ export default function ForgotPasswordPage() {
           body: JSON.stringify({ identifier, channel }),
         },
       );
-      setDevOtpPreview(res.devOtpPreview ?? null);
       toast.success(res.message);
       setStep("reset");
     } catch (err) {
@@ -84,11 +81,7 @@ export default function ForgotPasswordPage() {
               ? "Enter your registered email or +251 phone number to receive a 6-digit recovery code."
               : "Enter the 6-digit recovery OTP and choose a new password."}
           </CardDescription>
-          {devOtpPreview && (
-            <Badge variant="secondary" className="mx-auto font-mono">
-              DEV Recovery OTP: {devOtpPreview}
-            </Badge>
-          )}
+
         </CardHeader>
 
         {step === "request" ? (

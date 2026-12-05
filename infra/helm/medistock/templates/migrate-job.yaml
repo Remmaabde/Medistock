@@ -15,13 +15,17 @@ spec:
   template:
     spec:
       restartPolicy: OnFailure
+      {{- if $.Values.global.imagePullSecretName }}
+      imagePullSecrets:
+        - name: {{ $.Values.global.imagePullSecretName }}
+      {{- end }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
       containers:
         - name: prisma-migrate
           image: "{{ $.Values.global.imageRegistry }}-{{ $name }}:{{ $.Values.global.imageTag }}"
-          command: ["npx", "prisma", "migrate", "deploy"]
+          command: ["./node_modules/.bin/prisma", "migrate", "deploy"]
           env:
             - name: DATABASE_URL
               valueFrom:

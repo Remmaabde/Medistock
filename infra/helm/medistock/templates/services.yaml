@@ -17,6 +17,10 @@ spec:
       labels:
         app: {{ $name }}
     spec:
+      {{- if $.Values.global.imagePullSecretName }}
+      imagePullSecrets:
+        - name: {{ $.Values.global.imagePullSecretName }}
+      {{- end }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -26,6 +30,9 @@ spec:
           imagePullPolicy: {{ $.Values.global.pullPolicy }}
           ports:
             - containerPort: {{ $svc.port }}
+          envFrom:
+            - secretRef:
+                name: {{ $.Values.global.existingSecretName }}
           env:
             - name: NODE_ENV
               value: "production"
@@ -33,17 +40,15 @@ spec:
               value: "{{ $svc.port }}"
             - name: CORS_ORIGIN
               value: "{{ $.Values.global.corsOrigin }}"
+            - name: TENANT_SERVICE_URL
+              value: "http://tenant-service:3002"
+            - name: CATALOG_SERVICE_URL
+              value: "http://catalog-service:3003"
+            - name: INVENTORY_SERVICE_URL
+              value: "http://inventory-service:3004"
+            - name: NOTIFICATION_SERVICE_URL
+              value: "http://notification-service:3007"
             {{- if not $svc.isFrontend }}
-            - name: JWT_ACCESS_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $.Values.global.existingSecretName }}
-                  key: JWT_ACCESS_SECRET
-            - name: RABBITMQ_URL
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $.Values.global.existingSecretName }}
-                  key: RABBITMQ_URL
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
@@ -54,13 +59,13 @@ spec:
             httpGet:
               path: {{ if $svc.isFrontend }}/{{ else }}/health{{ end }}
               port: {{ $svc.port }}
-            initialDelaySeconds: 10
+            initialDelaySeconds: 15
             periodSeconds: 10
           livenessProbe:
             httpGet:
               path: {{ if $svc.isFrontend }}/{{ else }}/health{{ end }}
               port: {{ $svc.port }}
-            initialDelaySeconds: 20
+            initialDelaySeconds: 25
             periodSeconds: 20
           resources:
             {{- toYaml $svc.resources | nindent 12 }}

@@ -1,0 +1,68 @@
+name: Docker Hub + Rancher ArgoCD GitOps
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  discover:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix_json: ${{ steps.scan.outputs.matrix_json }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: scan
+        run: |
+          TARGETS='[{"name":"web","dockerfile":"apps/web/Dockerfile"}'
+          for d in services/*/; do
+            svc=$(basename "$d")
+            [ -f "services/$svc/Dockerfile" ] && TARGETS="${TARGETS},{\"name\":\"${svc}\",\"dockerfile\":\"services/${svc}/Dockerfile\"}"
+          done
+          echo "matrix_json=${TARGETS}]" >> "$GITHUB_OUTPUT"
+
+  build-push-dockerhub:
+    needs: discover
+    if: vars.DOCKERHUB_GITOPS_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJson(needs.discover.outputs.matrix_json) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build & Push ${{ matrix.target.name }} to Docker Hub
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.target.dockerfile }}
+          push: true
+          build-args: |
+            NEXT_PUBLIC_API_URL=
+          tags: |
+            docker.io/${{ secrets.DOCKERHUB_USERNAME }}/medistock-${{ matrix.target.name }}:sha-${{ github.sha }}
+            docker.io/${{ secrets.DOCKERHUB_USERNAME }}/medistock-${{ matrix.target.name }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  bump-argocd-tag:
+    needs: build-push-dockerhub
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sed -i "s|imageTag:.*|imageTag: sha-${{ github.sha }}|" infra/helm/medistock/values-rancher.yaml
+          git config user.name "medistock-gitops-bot"
+          git config user.email "gitops@medistock.et"
+          git add infra/helm/medistock/values-rancher.yaml
+          git commit -m "chore(gitops): deploy sha-${{ github.sha }} to Rancher [skip ci]" || exit 0
+          git push
