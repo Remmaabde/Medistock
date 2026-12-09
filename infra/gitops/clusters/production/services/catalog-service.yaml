@@ -1,0 +1,108 @@
+# -----------------------------------------------------------------------------
+# catalog-service (:3003) — medicines, products, categories, pricing
+# Routes: /api/v1/catalog/*   DB: medistock_catalog   Events: none
+# Needs Secret: medistock-db-secret, medistock-auth-secret
+apiVersion: v1
+kind: Service
+metadata:
+  name: catalog-service
+  namespace: medistock
+  labels:
+    app.kubernetes.io/name: catalog-service
+    app.kubernetes.io/component: backend
+    app.kubernetes.io/part-of: medistock
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: catalog-service
+  ports:
+    - name: http
+      port: 3003
+      targetPort: http
+      protocol: TCP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog-service
+  namespace: medistock
+  labels:
+    app.kubernetes.io/name: catalog-service
+    app.kubernetes.io/component: backend
+    app.kubernetes.io/part-of: medistock
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: catalog-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: catalog-service
+        app.kubernetes.io/component: backend
+        app.kubernetes.io/part-of: medistock
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: catalog-service
+          image: reemedris/medistock-catalog-service:latest
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 3003
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: app-config
+            - secretRef:
+                name: medistock-auth-secret
+          env:
+            - name: PORT
+              value: "3003"
+            - name: APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: medistock-db-secret
+                  key: APP_DB_PASSWORD
+            - name: DATABASE_URL
+              value: "postgresql://medistock_app:$(APP_DB_PASSWORD)@172.31.38.210:5432/medistock_catalog?schema=public"
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            failureThreshold: 30
+            periodSeconds: 2
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 6

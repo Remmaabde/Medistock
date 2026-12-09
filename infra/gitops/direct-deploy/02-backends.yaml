@@ -1,0 +1,310 @@
+apiVersion: v1
+kind: Service
+metadata: {name: identity-service, namespace: medistock, labels: {app.kubernetes.io/name: identity-service, app.kubernetes.io/part-of: medistock}}
+spec: {type: ClusterIP, selector: {app.kubernetes.io/name: identity-service}, ports: [{name: http, port: 3001, targetPort: http}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: identity-service, namespace: medistock, labels: {app.kubernetes.io/name: identity-service, app.kubernetes.io/part-of: medistock}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: identity-service}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: identity-service, app.kubernetes.io/part-of: medistock}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+      - name: identity-service
+        image: reemedris/medistock-identity-service:latest
+        imagePullPolicy: Always
+        ports: [{name: http, containerPort: 3001}]
+        envFrom:
+        - configMapRef: {name: app-config}
+        - secretRef: {name: medistock-auth-secret}
+        env:
+        - {name: PORT, value: "3001"}
+        - name: APP_DB_PASSWORD
+          valueFrom: {secretKeyRef: {name: medistock-db-secret, key: APP_DB_PASSWORD}}
+        - name: DATABASE_URL
+          value: "postgresql://medistock_app:$(APP_DB_PASSWORD)@172.31.38.210:5432/medistock_identity?schema=public"
+        - name: RABBITMQ_USER
+          valueFrom: {secretKeyRef: {name: medistock-rabbitmq-secret, key: RABBITMQ_USER}}
+        - name: RABBITMQ_PASSWORD
+          valueFrom: {secretKeyRef: {name: medistock-rabbitmq-secret, key: RABBITMQ_PASSWORD}}
+        - name: RABBITMQ_URL
+          value: "amqp://$(RABBITMQ_USER):$(RABBITMQ_PASSWORD)@172.31.38.210:5672"
+        resources: {requests: {cpu: 100m, memory: 192Mi}, limits: {cpu: 500m, memory: 384Mi}}
+        securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+        readinessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 10, timeoutSeconds: 3, failureThreshold: 3}
+        livenessProbe: {tcpSocket: {port: http}, periodSeconds: 20, timeoutSeconds: 3, failureThreshold: 6}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: tenant-service, namespace: medistock, labels: {app.kubernetes.io/name: tenant-service, app.kubernetes.io/part-of: medistock}}
+spec: {type: ClusterIP, selector: {app.kubernetes.io/name: tenant-service}, ports: [{name: http, port: 3002, targetPort: http}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: tenant-service, namespace: medistock, labels: {app.kubernetes.io/name: tenant-service, app.kubernetes.io/part-of: medistock}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: tenant-service}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: tenant-service, app.kubernetes.io/part-of: medistock}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+      - name: tenant-service
+        image: reemedris/medistock-tenant-service:latest
+        imagePullPolicy: Always
+        ports: [{name: http, containerPort: 3002}]
+        envFrom:
+        - configMapRef: {name: app-config}
+        - secretRef: {name: medistock-auth-secret}
+        env:
+        - {name: PORT, value: "3002"}
+        - name: APP_DB_PASSWORD
+          valueFrom: {secretKeyRef: {name: medistock-db-secret, key: APP_DB_PASSWORD}}
+        - name: DATABASE_URL
+          value: "postgresql://medistock_app:$(APP_DB_PASSWORD)@172.31.38.210:5432/medistock_tenant?schema=public"
+        resources: {requests: {cpu: 100m, memory: 192Mi}, limits: {cpu: 400m, memory: 384Mi}}
+        securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+        readinessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 10, timeoutSeconds: 3, failureThreshold: 3}
+        livenessProbe: {tcpSocket: {port: http}, periodSeconds: 20, timeoutSeconds: 3, failureThreshold: 6}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: catalog-service, namespace: medistock, labels: {app.kubernetes.io/name: catalog-service, app.kubernetes.io/part-of: medistock}}
+spec: {type: ClusterIP, selector: {app.kubernetes.io/name: catalog-service}, ports: [{name: http, port: 3003, targetPort: http}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: catalog-service, namespace: medistock, labels: {app.kubernetes.io/name: catalog-service, app.kubernetes.io/part-of: medistock}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: catalog-service}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: catalog-service, app.kubernetes.io/part-of: medistock}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+      - name: catalog-service
+        image: reemedris/medistock-catalog-service:latest
+        imagePullPolicy: Always
+        ports: [{name: http, containerPort: 3003}]
+        envFrom:
+        - configMapRef: {name: app-config}
+        - secretRef: {name: medistock-auth-secret}
+        env:
+        - {name: PORT, value: "3003"}
+        - name: APP_DB_PASSWORD
+          valueFrom: {secretKeyRef: {name: medistock-db-secret, key: APP_DB_PASSWORD}}
+        - name: DATABASE_URL
+          value: "postgresql://medistock_app:$(APP_DB_PASSWORD)@172.31.38.210:5432/medistock_catalog?schema=public"
+        resources: {requests: {cpu: 100m, memory: 192Mi}, limits: {cpu: 500m, memory: 384Mi}}
+        securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+        readinessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 10, timeoutSeconds: 3, failureThreshold: 3}
+        livenessProbe: {tcpSocket: {port: http}, periodSeconds: 20, timeoutSeconds: 3, failureThreshold: 6}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: inventory-service, namespace: medistock, labels: {app.kubernetes.io/name: inventory-service, app.kubernetes.io/part-of: medistock}}
+spec: {type: ClusterIP, selector: {app.kubernetes.io/name: inventory-service}, ports: [{name: http, port: 3004, targetPort: http}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: inventory-service, namespace: medistock, labels: {app.kubernetes.io/name: inventory-service, app.kubernetes.io/part-of: medistock}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: inventory-service}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: inventory-service, app.kubernetes.io/part-of: medistock}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+      - name: inventory-service
+        image: reemedris/medistock-inventory-service:latest
+        imagePullPolicy: Always
+        ports: [{name: http, containerPort: 3004}]
+        envFrom:
+        - configMapRef: {name: app-config}
+        - secretRef: {name: medistock-auth-secret}
+        env:
+        - {name: PORT, value: "3004"}
+        - name: APP_DB_PASSWORD
+          valueFrom: {secretKeyRef: {name: medistock-db-secret, key: APP_DB_PASSWORD}}
+        - name: DATABASE_URL
+          value: "postgresql://medistock_app:$(APP_DB_PASSWORD)@172.31.38.210:5432/medistock_inventory?schema=public"
+        - name: RABBITMQ_USER
+          valueFrom: {secretKeyRef: {name: medistock-rabbitmq-secret, key: RABBITMQ_USER}}
+        - name: RABBITMQ_PASSWORD
+          valueFrom: {secretKeyRef: {name: medistock-rabbitmq-secret, key: RABBITMQ_PASSWORD}}
+        - name: RABBITMQ_URL
+          value: "amqp://$(RABBITMQ_USER):$(RABBITMQ_PASSWORD)@172.31.38.210:5672"
+        resources: {requests: {cpu: 150m, memory: 256Mi}, limits: {cpu: 750m, memory: 512Mi}}
+        securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+        readinessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 10, timeoutSeconds: 3, failureThreshold: 3}
+        livenessProbe: {tcpSocket: {port: http}, periodSeconds: 20, timeoutSeconds: 3, failureThreshold: 6}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: procurement-service, namespace: medistock, labels: {app.kubernetes.io/name: procurement-service, app.kubernetes.io/part-of: medistock}}
+spec: {type: ClusterIP, selector: {app.kubernetes.io/name: procurement-service}, ports: [{name: http, port: 3005, targetPort: http}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: procurement-service, namespace: medistock, labels: {app.kubernetes.io/name: procurement-service, app.kubernetes.io/part-of: medistock}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: procurement-service}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: procurement-service, app.kubernetes.io/part-of: medistock}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+      - name: procurement-service
+        image: reemedris/medistock-procurement-service:latest
+        imagePullPolicy: Always
+        ports: [{name: http, containerPort: 3005}]
+        envFrom:
+        - configMapRef: {name: app-config}
+        - secretRef: {name: medistock-auth-secret}
+        env:
+        - {name: PORT, value: "3005"}
+        - name: APP_DB_PASSWORD
+          valueFrom: {secretKeyRef: {name: medistock-db-secret, key: APP_DB_PASSWORD}}
+        - name: DATABASE_URL
+          value: "postgresql://medistock_app:$(APP_DB_PASSWORD)@172.31.38.210:5432/medistock_procurement?schema=public"
+        - name: RABBITMQ_USER
+          valueFrom: {secretKeyRef: {name: medistock-rabbitmq-secret, key: RABBITMQ_USER}}
+        - name: RABBITMQ_PASSWORD
+          valueFrom: {secretKeyRef: {name: medistock-rabbitmq-secret, key: RABBITMQ_PASSWORD}}
+        - name: RABBITMQ_URL
+          value: "amqp://$(RABBITMQ_USER):$(RABBITMQ_PASSWORD)@172.31.38.210:5672"
+        resources: {requests: {cpu: 100m, memory: 192Mi}, limits: {cpu: 400m, memory: 384Mi}}
+        securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+        readinessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 10, timeoutSeconds: 3, failureThreshold: 3}
+        livenessProbe: {tcpSocket: {port: http}, periodSeconds: 20, timeoutSeconds: 3, failureThreshold: 6}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: sales-service, namespace: medistock, labels: {app.kubernetes.io/name: sales-service, app.kubernetes.io/part-of: medistock}}
+spec: {type: ClusterIP, selector: {app.kubernetes.io/name: sales-service}, ports: [{name: http, port: 3006, targetPort: http}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: sales-service, namespace: medistock, labels: {app.kubernetes.io/name: sales-service, app.kubernetes.io/part-of: medistock}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: sales-service}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: sales-service, app.kubernetes.io/part-of: medistock}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+      - name: sales-service
+        image: reemedris/medistock-sales-service:latest
+        imagePullPolicy: Always
+        ports: [{name: http, containerPort: 3006}]
+        envFrom:
+        - configMapRef: {name: app-config}
+        - secretRef: {name: medistock-auth-secret}
+        - secretRef: {name: medistock-payment-secret}
+        env:
+        - {name: PORT, value: "3006"}
+        - name: APP_DB_PASSWORD
+          valueFrom: {secretKeyRef: {name: medistock-db-secret, key: APP_DB_PASSWORD}}
+        - name: DATABASE_URL
+          value: "postgresql://medistock_app:$(APP_DB_PASSWORD)@172.31.38.210:5432/medistock_sales?schema=public"
+        - name: RABBITMQ_USER
+          valueFrom: {secretKeyRef: {name: medistock-rabbitmq-secret, key: RABBITMQ_USER}}
+        - name: RABBITMQ_PASSWORD
+          valueFrom: {secretKeyRef: {name: medistock-rabbitmq-secret, key: RABBITMQ_PASSWORD}}
+        - name: RABBITMQ_URL
+          value: "amqp://$(RABBITMQ_USER):$(RABBITMQ_PASSWORD)@172.31.38.210:5672"
+        resources: {requests: {cpu: 150m, memory: 256Mi}, limits: {cpu: 750m, memory: 512Mi}}
+        securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+        readinessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 10, timeoutSeconds: 3, failureThreshold: 3}
+        livenessProbe: {tcpSocket: {port: http}, periodSeconds: 20, timeoutSeconds: 3, failureThreshold: 6}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: notification-service, namespace: medistock, labels: {app.kubernetes.io/name: notification-service, app.kubernetes.io/part-of: medistock}}
+spec: {type: ClusterIP, selector: {app.kubernetes.io/name: notification-service}, ports: [{name: http, port: 3007, targetPort: http}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: notification-service, namespace: medistock, labels: {app.kubernetes.io/name: notification-service, app.kubernetes.io/part-of: medistock}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: notification-service}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: notification-service, app.kubernetes.io/part-of: medistock}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+      - name: notification-service
+        image: reemedris/medistock-notification-service:latest
+        imagePullPolicy: Always
+        ports: [{name: http, containerPort: 3007}]
+        envFrom:
+        - configMapRef: {name: app-config}
+        - secretRef: {name: medistock-auth-secret}
+        - secretRef: {name: medistock-notification-secret}
+        env:
+        - {name: PORT, value: "3007"}
+        - name: APP_DB_PASSWORD
+          valueFrom: {secretKeyRef: {name: medistock-db-secret, key: APP_DB_PASSWORD}}
+        - name: DATABASE_URL
+          value: "postgresql://medistock_app:$(APP_DB_PASSWORD)@172.31.38.210:5432/medistock_notification?schema=public"
+        - name: RABBITMQ_USER
+          valueFrom: {secretKeyRef: {name: medistock-rabbitmq-secret, key: RABBITMQ_USER}}
+        - name: RABBITMQ_PASSWORD
+          valueFrom: {secretKeyRef: {name: medistock-rabbitmq-secret, key: RABBITMQ_PASSWORD}}
+        - name: RABBITMQ_URL
+          value: "amqp://$(RABBITMQ_USER):$(RABBITMQ_PASSWORD)@172.31.38.210:5672"
+        resources: {requests: {cpu: 100m, memory: 192Mi}, limits: {cpu: 400m, memory: 384Mi}}
+        securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+        readinessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 10, timeoutSeconds: 3, failureThreshold: 3}
+        livenessProbe: {tcpSocket: {port: http}, periodSeconds: 20, timeoutSeconds: 3, failureThreshold: 6}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: reporting-service, namespace: medistock, labels: {app.kubernetes.io/name: reporting-service, app.kubernetes.io/part-of: medistock}}
+spec: {type: ClusterIP, selector: {app.kubernetes.io/name: reporting-service}, ports: [{name: http, port: 3008, targetPort: http}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: reporting-service, namespace: medistock, labels: {app.kubernetes.io/name: reporting-service, app.kubernetes.io/part-of: medistock}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: reporting-service}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: reporting-service, app.kubernetes.io/part-of: medistock}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+      - name: reporting-service
+        image: reemedris/medistock-reporting-service:latest
+        imagePullPolicy: Always
+        ports: [{name: http, containerPort: 3008}]
+        envFrom:
+        - configMapRef: {name: app-config}
+        - secretRef: {name: medistock-auth-secret}
+        - secretRef: {name: medistock-ai-secret}
+        env:
+        - {name: PORT, value: "3008"}
+        - name: APP_DB_PASSWORD
+          valueFrom: {secretKeyRef: {name: medistock-db-secret, key: APP_DB_PASSWORD}}
+        - name: DATABASE_URL
+          value: "postgresql://medistock_app:$(APP_DB_PASSWORD)@172.31.38.210:5432/medistock_reporting?schema=public"
+        - name: RABBITMQ_USER
+          valueFrom: {secretKeyRef: {name: medistock-rabbitmq-secret, key: RABBITMQ_USER}}
+        - name: RABBITMQ_PASSWORD
+          valueFrom: {secretKeyRef: {name: medistock-rabbitmq-secret, key: RABBITMQ_PASSWORD}}
+        - name: RABBITMQ_URL
+          value: "amqp://$(RABBITMQ_USER):$(RABBITMQ_PASSWORD)@172.31.38.210:5672"
+        resources: {requests: {cpu: 100m, memory: 192Mi}, limits: {cpu: 500m, memory: 384Mi}}
+        securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+        readinessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 10, timeoutSeconds: 3, failureThreshold: 3}
+        livenessProbe: {tcpSocket: {port: http}, periodSeconds: 20, timeoutSeconds: 3, failureThreshold: 6}
