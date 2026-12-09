@@ -1,0 +1,37 @@
+# -----------------------------------------------------------------------------
+# OPTIONAL — Argo CD one-shot Application for migrations
+# -----------------------------------------------------------------------------
+# This file is NOT part of any kustomization. If you prefer clicking "Sync"
+# in the Argo CD UI over running kubectl, apply this file ONCE:
+#
+#   kubectl apply -f clusters/production/migrations/migrations-application.yaml
+#
+# It creates an Application named medistock-migrations that tracks
+# clusters/production/migrations — with NO automated sync. It will sit idle
+# until you press Sync, which runs the migration Jobs; then press Sync again
+# after deleting the Jobs (or let the TTL clean them up) for the next round.
+#
+# IMPORTANT: do NOT add automated sync here — migrations must stay on-demand.
+#
+# If your Argo CD project is not "default" (check bootstrap/project.yaml),
+# change `project:` below to match.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: medistock-migrations
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: medistock
+  source:
+    repoURL: https://github.com/Remmaabde/medistock-gitops
+    targetRevision: main
+    path: clusters/production/migrations
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: medistock
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=false
+    # NOTE: no `automated:` block on purpose — manual Sync only.

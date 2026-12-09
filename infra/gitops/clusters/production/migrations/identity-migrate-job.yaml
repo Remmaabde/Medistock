@@ -1,0 +1,54 @@
+# Prisma migrations for medistock_identity — runs as role medistock_migrator.
+# Image: the same service image (contains prisma CLI + schema/migrations).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: identity-migrate
+  namespace: medistock
+  labels:
+    app.kubernetes.io/name: identity-migrate
+    app.kubernetes.io/component: database-migration
+    app.kubernetes.io/part-of: medistock
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 86400 # self-clean 1 day after completion
+  activeDeadlineSeconds: 600 # never hang forever
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: identity-migrate
+        app.kubernetes.io/component: database-migration
+        app.kubernetes.io/part-of: medistock
+    spec:
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: prisma-migrate
+          image: reemedris/medistock-identity-service:latest
+          imagePullPolicy: Always
+          command: ["npx", "prisma", "migrate", "deploy"]
+          env:
+            - name: MIGRATOR_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: medistock-db-secret
+                  key: MIGRATOR_DB_PASSWORD
+            - name: DATABASE_URL
+              value: "postgresql://medistock_migrator:$(MIGRATOR_DB_PASSWORD)@172.31.38.210:5432/medistock_identity?schema=public"
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]

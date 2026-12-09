@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: medistock
+  labels:
+    app.kubernetes.io/part-of: medistock
+    environment: production

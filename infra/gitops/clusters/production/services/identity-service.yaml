@@ -1,0 +1,124 @@
+# -----------------------------------------------------------------------------
+# identity-service (:3001) — auth, JWT rotation, RBAC, users
+# Routes: /api/v1/auth/*   DB: medistock_identity   Events: RabbitMQ
+# Needs Secret: medistock-db-secret, medistock-auth-secret, medistock-rabbitmq-secret
+apiVersion: v1
+kind: Service
+metadata:
+  name: identity-service
+  namespace: medistock
+  labels:
+    app.kubernetes.io/name: identity-service
+    app.kubernetes.io/component: backend
+    app.kubernetes.io/part-of: medistock
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: identity-service
+  ports:
+    - name: http
+      port: 3001
+      targetPort: http
+      protocol: TCP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: identity-service
+  namespace: medistock
+  labels:
+    app.kubernetes.io/name: identity-service
+    app.kubernetes.io/component: backend
+    app.kubernetes.io/part-of: medistock
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: identity-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: identity-service
+        app.kubernetes.io/component: backend
+        app.kubernetes.io/part-of: medistock
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000 # "node" user baked into the image
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: identity-service
+          image: reemedris/medistock-identity-service:latest
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 3001
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: app-config # NODE_ENV, CORS_ORIGIN, JWT expiry, service URLs
+            - secretRef:
+                name: medistock-auth-secret # JWT_ACCESS_SECRET, INTERNAL_SERVICE_KEY
+          env:
+            # APP_DB_PASSWORD must be declared BEFORE DATABASE_URL — Kubernetes
+            # expands $(APP_DB_PASSWORD) inside the URL at pod start.
+            - name: PORT
+              value: "3001"
+            - name: APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: medistock-db-secret
+                  key: APP_DB_PASSWORD
+            - name: DATABASE_URL
+              value: "postgresql://medistock_app:$(APP_DB_PASSWORD)@172.31.38.210:5432/medistock_identity?schema=public"
+            - name: RABBITMQ_USER
+              valueFrom:
+                secretKeyRef:
+                  name: medistock-rabbitmq-secret
+                  key: RABBITMQ_USER
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: medistock-rabbitmq-secret
+                  key: RABBITMQ_PASSWORD
+            - name: RABBITMQ_URL
+              value: "amqp://$(RABBITMQ_USER):$(RABBITMQ_PASSWORD)@172.31.38.210:5672"
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          # /health runs "SELECT 1" against the DB — perfect readiness signal
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            failureThreshold: 30
+            periodSeconds: 2
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            # TCP only — a DB blip must NOT restart the whole fleet
+            tcpSocket:
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 6

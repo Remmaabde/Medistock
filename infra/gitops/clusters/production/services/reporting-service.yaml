@@ -1,0 +1,124 @@
+# -----------------------------------------------------------------------------
+# reporting-service (:3008) — dashboards, reports, AI assistant
+# Routes: /api/v1/reports/*   DB: medistock_reporting   Events: RabbitMQ
+# Talks to: catalog-service, inventory-service
+# Needs Secret: medistock-db-secret, medistock-auth-secret, medistock-rabbitmq-secret,
+#               medistock-ai-secret (only if AI_PROVIDER != fallback)
+apiVersion: v1
+kind: Service
+metadata:
+  name: reporting-service
+  namespace: medistock
+  labels:
+    app.kubernetes.io/name: reporting-service
+    app.kubernetes.io/component: backend
+    app.kubernetes.io/part-of: medistock
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: reporting-service
+  ports:
+    - name: http
+      port: 3008
+      targetPort: http
+      protocol: TCP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: reporting-service
+  namespace: medistock
+  labels:
+    app.kubernetes.io/name: reporting-service
+    app.kubernetes.io/component: backend
+    app.kubernetes.io/part-of: medistock
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: reporting-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: reporting-service
+        app.kubernetes.io/component: backend
+        app.kubernetes.io/part-of: medistock
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: reporting-service
+          image: reemedris/medistock-reporting-service:latest
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 3008
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: app-config # includes CATALOG/INVENTORY URLs, AI settings
+            - secretRef:
+                name: medistock-auth-secret
+            - secretRef:
+                name: medistock-ai-secret # AI_API_KEY (unused while AI_PROVIDER=fallback)
+          env:
+            - name: PORT
+              value: "3008"
+            - name: APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: medistock-db-secret
+                  key: APP_DB_PASSWORD
+            - name: DATABASE_URL
+              value: "postgresql://medistock_app:$(APP_DB_PASSWORD)@172.31.38.210:5432/medistock_reporting?schema=public"
+            - name: RABBITMQ_USER
+              valueFrom:
+                secretKeyRef:
+                  name: medistock-rabbitmq-secret
+                  key: RABBITMQ_USER
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: medistock-rabbitmq-secret
+                  key: RABBITMQ_PASSWORD
+            - name: RABBITMQ_URL
+              value: "amqp://$(RABBITMQ_USER):$(RABBITMQ_PASSWORD)@172.31.38.210:5672"
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            failureThreshold: 30
+            periodSeconds: 2
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 6

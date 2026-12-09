@@ -1,0 +1,124 @@
+# -----------------------------------------------------------------------------
+# sales-service (:3006) — POS, invoices, prescriptions, payments (Chapa/TeleBirr)
+# Routes: /api/v1/sales/*   DB: medistock_sales   Events: RabbitMQ
+# Talks to: tenant-service, catalog-service, inventory-service
+# Needs Secret: medistock-db-secret, medistock-auth-secret, medistock-rabbitmq-secret,
+#               medistock-payment-secret
+apiVersion: v1
+kind: Service
+metadata:
+  name: sales-service
+  namespace: medistock
+  labels:
+    app.kubernetes.io/name: sales-service
+    app.kubernetes.io/component: backend
+    app.kubernetes.io/part-of: medistock
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: sales-service
+  ports:
+    - name: http
+      port: 3006
+      targetPort: http
+      protocol: TCP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sales-service
+  namespace: medistock
+  labels:
+    app.kubernetes.io/name: sales-service
+    app.kubernetes.io/component: backend
+    app.kubernetes.io/part-of: medistock
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sales-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sales-service
+        app.kubernetes.io/component: backend
+        app.kubernetes.io/part-of: medistock
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sales-service
+          image: reemedris/medistock-sales-service:latest
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 3006
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: app-config # includes TENANT/CATALOG/INVENTORY URLs, payment URLs
+            - secretRef:
+                name: medistock-auth-secret
+            - secretRef:
+                name: medistock-payment-secret # CHAPA_*, TELEBIRR_* credentials
+          env:
+            - name: PORT
+              value: "3006"
+            - name: APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: medistock-db-secret
+                  key: APP_DB_PASSWORD
+            - name: DATABASE_URL
+              value: "postgresql://medistock_app:$(APP_DB_PASSWORD)@172.31.38.210:5432/medistock_sales?schema=public"
+            - name: RABBITMQ_USER
+              valueFrom:
+                secretKeyRef:
+                  name: medistock-rabbitmq-secret
+                  key: RABBITMQ_USER
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: medistock-rabbitmq-secret
+                  key: RABBITMQ_PASSWORD
+            - name: RABBITMQ_URL
+              value: "amqp://$(RABBITMQ_USER):$(RABBITMQ_PASSWORD)@172.31.38.210:5672"
+          resources:
+            requests:
+              cpu: 150m
+              memory: 256Mi
+            limits:
+              cpu: 750m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            failureThreshold: 30
+            periodSeconds: 2
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 6

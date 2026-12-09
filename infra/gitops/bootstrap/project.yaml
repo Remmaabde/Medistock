@@ -1,0 +1,24 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: medistock
+  namespace: argocd
+spec:
+  description: MediStock production GitOps project
+
+  sourceRepos:
+    - https://github.com/Remmaabde/medistock-gitops
+
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: medistock
+
+  # Cluster-scoped resources: only Namespace is allowed to be created.
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+
+  # Everything else must be namespaced, inside "medistock".
+  namespaceResourceWhitelist:
+    - group: "*"
+      kind: "*"

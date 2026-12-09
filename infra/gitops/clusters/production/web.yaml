@@ -1,0 +1,123 @@
+# -----------------------------------------------------------------------------
+# web (:3000) — Next.js frontend, exposed via LoadBalancer
+# -----------------------------------------------------------------------------
+# Topology (no nginx, no Ingress):
+#
+#   Internet -> LoadBalancer :8080 -> web:3000 (Next.js)
+#                 |  browser calls same-origin /api/v1/...
+#                 |  Next.js RUNTIME rewrites (web-routing-config ConfigMap)
+#                 +--> the 8 backend ClusterIP services (3001-3008)
+#
+# The CI image bakes NEXT_PUBLIC_API_URL="" so the browser always uses
+# same-origin relative paths — works on any IP/domain without rebuilding.
+#
+# PORT: 8080 because RKE2's Traefik usually owns :80/:443 on the nodes (its
+# LoadBalancer binds those hostPorts). Want clean :80 URLs? Either point your
+# rancher-lb front at <nodeIP>:8080, or free :80 and change `port:` below.
+#
+# After editing web-routing-config, restart: kubectl -n medistock rollout restart deploy/web
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: medistock
+  labels:
+    app.kubernetes.io/name: web
+    app.kubernetes.io/component: frontend
+    app.kubernetes.io/part-of: medistock
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  type: LoadBalancer
+  selector:
+    app.kubernetes.io/name: web
+  ports:
+    - name: http
+      port: 8080 # public port of the LoadBalancer
+      targetPort: http # -> container :3000
+      protocol: TCP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: medistock
+  labels:
+    app.kubernetes.io/name: web
+    app.kubernetes.io/component: frontend
+    app.kubernetes.io/part-of: medistock
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: web
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: web
+        app.kubernetes.io/component: frontend
+        app.kubernetes.io/part-of: medistock
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: web
+          image: reemedris/medistock-web:latest
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: app-config # NODE_ENV + all 8 service URLs for the rewrites
+          env:
+            - name: PORT
+              value: "3000"
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          startupProbe:
+            httpGet:
+              path: /
+              port: http
+            failureThreshold: 30
+            periodSeconds: 2
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 6
+          volumeMounts:
+            # Runtime routing table — overrides the image's next.config.mjs
+            - name: routing-config
+              mountPath: /app/apps/web/next.config.mjs
+              subPath: next.config.mjs
+              readOnly: true
+      volumes:
+        - name: routing-config
+          configMap:
+            name: web-routing-config

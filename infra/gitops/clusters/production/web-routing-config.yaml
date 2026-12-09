@@ -1,0 +1,68 @@
+# -----------------------------------------------------------------------------
+# web-routing-config — the API routing table (replaces the nginx gateway)
+# -----------------------------------------------------------------------------
+# This is a full next.config.mjs mounted over the one baked into the web image
+# (/app/apps/web/next.config.mjs). Next.js reads it at RUNTIME on `next start`,
+# so routing changes are pure GitOps: edit -> push -> Argo syncs -> rollout
+# restart. NO image rebuild needed.
+#
+# The rewrites proxy same-origin /api/v1/* calls from the browser to the right
+# backend ClusterIP service. Service URLs come from app-config (env), so there
+# is a single source of truth for every address.
+#
+# After Argo syncs a change to this ConfigMap, restart web to pick it up:
+#   kubectl -n medistock rollout restart deploy/web
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: web-routing-config
+  namespace: medistock
+  labels:
+    app.kubernetes.io/name: web
+    app.kubernetes.io/component: frontend
+    app.kubernetes.io/part-of: medistock
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+data:
+  next.config.mjs: |
+    /** @type {import('next').NextConfig} */
+    const nextConfig = {
+      allowedDevOrigins: ['facing-icq-naturally-grill.trycloudflare.com', '*.trycloudflare.com'],
+      reactCompiler: true,
+      compiler: {
+        removeConsole: process.env.NODE_ENV === "production",
+      },
+      async rewrites() {
+        // Per-service routing. In Kubernetes these URLs come from the
+        // app-config ConfigMap at runtime; locally they default to dev ports.
+        const identity = process.env.IDENTITY_SERVICE_URL || "http://127.0.0.1:3001";
+        const tenant = process.env.TENANT_SERVICE_URL || "http://127.0.0.1:3002";
+        const catalog = process.env.CATALOG_SERVICE_URL || "http://127.0.0.1:3003";
+        const inventory = process.env.INVENTORY_SERVICE_URL || "http://127.0.0.1:3004";
+        const procurement = process.env.PROCUREMENT_SERVICE_URL || "http://127.0.0.1:3005";
+        const sales = process.env.SALES_SERVICE_URL || "http://127.0.0.1:3006";
+        const notification = process.env.NOTIFICATION_SERVICE_URL || "http://127.0.0.1:3007";
+        const reporting = process.env.REPORTING_SERVICE_URL || "http://127.0.0.1:3008";
+        return [
+          { source: "/api/v1/auth/:path*", destination: `${identity}/api/v1/auth/:path*` },
+          { source: "/api/v1/tenants/:path*", destination: `${tenant}/api/v1/tenants/:path*` },
+          { source: "/api/v1/catalog/:path*", destination: `${catalog}/api/v1/catalog/:path*` },
+          { source: "/api/v1/inventory/:path*", destination: `${inventory}/api/v1/inventory/:path*` },
+          { source: "/api/v1/procurement/:path*", destination: `${procurement}/api/v1/procurement/:path*` },
+          { source: "/api/v1/sales/:path*", destination: `${sales}/api/v1/sales/:path*` },
+          { source: "/api/v1/notifications/:path*", destination: `${notification}/api/v1/notifications/:path*` },
+          { source: "/api/v1/reports/:path*", destination: `${reporting}/api/v1/reports/:path*` },
+        ];
+      },
+      async redirects() {
+        return [
+          {
+            source: "/dashboard",
+            destination: "/dashboard/pharmacy",
+            permanent: false,
+          },
+        ];
+      },
+    };
+
+    export default nextConfig;

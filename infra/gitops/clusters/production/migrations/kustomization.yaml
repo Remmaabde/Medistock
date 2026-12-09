@@ -1,0 +1,35 @@
+# -----------------------------------------------------------------------------
+# migrations/ — Prisma migration Jobs, run ON DEMAND, never auto-synced
+# -----------------------------------------------------------------------------
+# This kustomization is NOT referenced by ../kustomization.yaml on purpose:
+# Argo CD will never touch it. Migrations use the medistock_migrator role
+# (table owner) and `prisma migrate deploy`, which is idempotent — it applies
+# only migrations that have not run yet.
+#
+# HOW TO RUN (from your workstation, or anywhere with kubectl):
+#
+#   kubectl apply -k clusters/production/migrations        # create the Jobs
+#   kubectl -n medistock logs -l app.kubernetes.io/component=database-migration -f
+#   kubectl -n medistock delete job -l app.kubernetes.io/component=database-migration
+#
+# Jobs carry ttlSecondsAfterFinished: 86400 so completed ones clean themselves
+# up after a day. If a Job object still exists and you re-apply, delete it
+# first (Jobs are immutable once created):
+#
+#   kubectl -n medistock delete job -l app.kubernetes.io/component=database-migration
+#
+# ALTERNATIVE (Argo-driven, manual Sync button): see migrations-application.yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: medistock
+
+resources:
+  - identity-migrate-job.yaml
+  - tenant-migrate-job.yaml
+  - catalog-migrate-job.yaml
+  - inventory-migrate-job.yaml
+  - procurement-migrate-job.yaml
+  - sales-migrate-job.yaml
+  - notification-migrate-job.yaml
+  - reporting-migrate-job.yaml

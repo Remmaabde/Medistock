@@ -1,0 +1,68 @@
+# -----------------------------------------------------------------------------
+# app-config — shared, NON-SENSITIVE configuration for every workload
+# -----------------------------------------------------------------------------
+# Secrets (passwords, keys, tokens, PEMs) NEVER live here — see ../secrets/.
+# This ConfigMap is safe to commit. It is injected into pods via `envFrom`,
+# so every key below becomes a real environment variable.
+#
+# >>> BEFORE GOING LIVE: adjust WEB_APP_URL / PUBLIC_GATEWAY_URL / CORS_ORIGIN
+#     to your real public URL (domain or http://<rancher-lb IP>). The defaults
+#     assume you reach the gateway at http://172.31.38.210 via the Traefik
+#     Ingress with a catch-all host.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+  namespace: medistock
+  labels:
+    app.kubernetes.io/name: app-config
+    app.kubernetes.io/part-of: medistock
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+data:
+  # ---- runtime ----
+  NODE_ENV: "production"
+  CORS_ORIGIN: "*" # tighten to e.g. "https://app.medistock.et" once you have a domain
+
+  # ---- auth (shared JWT settings — must match across services) ----
+  JWT_ACCESS_EXPIRES_IN: "15m"
+  JWT_REFRESH_EXPIRES_DAYS: "30"
+  EXPOSE_DEV_OTP: "false" # NEVER enable in production — dev OTP backdoor
+
+  # ---- internal service URLs (cluster DNS — ClusterIP to ClusterIP) ----
+  # These drive the web app's runtime rewrites (web-routing-config) and all
+  # service-to-service calls. Single source of truth for every address.
+  IDENTITY_SERVICE_URL: "http://identity-service:3001"
+  TENANT_SERVICE_URL: "http://tenant-service:3002"
+  CATALOG_SERVICE_URL: "http://catalog-service:3003"
+  INVENTORY_SERVICE_URL: "http://inventory-service:3004"
+  PROCUREMENT_SERVICE_URL: "http://procurement-service:3005"
+  SALES_SERVICE_URL: "http://sales-service:3006"
+  NOTIFICATION_SERVICE_URL: "http://notification-service:3007"
+  REPORTING_SERVICE_URL: "http://reporting-service:3008"
+
+  # ---- public URLs (payment redirects + webhooks come back here) ----
+  # TODO: replace with your real public URL (the web LoadBalancer address,
+  # e.g. http://<EXTERNAL-IP>:8080) once it is allocated / DNS is set up.
+  WEB_APP_URL: "http://172.31.38.210:8080"
+  PUBLIC_GATEWAY_URL: "http://172.31.38.210:8080"
+
+  # ---- Ethiopian payment gateways (non-sensitive endpoints) ----
+  PAYMENT_SANDBOX_MODE: "true" # flip to "false" only when real keys are in place
+  CHAPA_BASE_URL: "https://api.chapa.co/v1"
+  TELEBIRR_BASE_URL: "https://developerportal.ethiotelebirr.et:38443/apiaccess/payment/gateway"
+
+  # ---- notifications (non-sensitive SMTP/SMS settings) ----
+  SMTP_HOST: "" # e.g. smtp-relay.brevo.com — fill when you have an SMTP account
+  SMTP_PORT: "587"
+  SMTP_FROM: "MediStock <no-reply@medistock.et>"
+  SMS_PROVIDER: "afromessage" # sim_gateway | afromessage | ethiotelecom_http
+  AFROMESSAGE_SENDER_ID: "MediStock"
+  SIM_GATEWAY_URL: ""
+  ETHIOTELECOM_SMS_URL: ""
+  ETHIOTELECOM_SENDER_ID: "MediStock"
+
+  # ---- reporting AI assistant ----
+  AI_PROVIDER: "fallback" # safe default: rule-based answers, no external API
+  AI_API_URL: "http://localhost:11434/api/chat"
+  AI_MODEL: "llama3.2"
